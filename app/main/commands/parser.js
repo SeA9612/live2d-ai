@@ -127,6 +127,9 @@ rule('window.show', new RegExp(`^(?:나와|나와봐|나와줘|나타나|나타�
 });
 
 // 8) 앉기
+// 8-1) 바닥으로 내려오기·바닥에 앉기("바닥으로 내려와", "내려와", "거기 바닥에 앉아 있어") — 창 위 앉기보다 먼저
+rule('window.sitFloor', new RegExp(`^(?:거기|여기|저기)?(?:바닥|땅|아래|밑)?(?:에|으로|로)?(?:내려와|내려와봐|내려올래|내려가|내려가있어|내려앉아|내려와서앉아|내려와서앉아있어|내려가서앉아|내려가서앉아있어)${AUX}$`), null, { guard: (n) => !n.question });
+rule('window.sitFloor', new RegExp(`^(?:거기|여기|저기)?(?:바닥|땅바닥|땅)(?:에|에서|에다)?(?:앉아|앉아있어|앉아있을래|앉아줘|앉아봐|앉을래|앉아서있어|앉아서쉬어|앉아서기다려|내려앉아)${AUX}$`), null, { guard: (n) => !n.question });
 rule('window.sit', new RegExp(`^(?:여기|거기|저기|이창위|창위|이창|창)?(?:에|에서)?(?:앉아|앉아있어|앉아있을래|앉아줘|앉아봐|앉을래|앉아서있어|앉아서쉬어|앉아서기다려)${AUX}$`), null, { guard: (n) => !n.question });
 
 // 9) 기대기 (창 제목 지정 가능: "크롬 창에 기대줘")
@@ -208,13 +211,29 @@ function cleanLabel(s) {
   return t || null;
 }
 
+// 음성 인식(Whisper)이 명령 끝 '줘'를 '죠·조·져·쥬'로 적는 일이 많다("기대죠", "가죠").
+// 원문으로 맞는 규칙이 없을 때만 끝 글자를 '줘'로 바꿔 한 번 더 본다. 바꾼 문장은 물음표가 있어도 요청으로 본다.
+// ("앉아 있죠?"는 '앉아있줘'가 되어 어떤 규칙에도 맞지 않으므로 질문은 그대로 질문)
+const JWO_RE = /(?:죠|조|져|쥬)(요)?$/;
+function jwoVariant(n) {
+  if (!JWO_RE.test(n.core)) return null;
+  const fix = (s) => s.replace(JWO_RE, (_m, yo) => (yo ? '줘요' : '줘'));
+  return { ...n, core: fix(n.core), compactAll: fix(n.compactAll), question: false, jwo: true };
+}
+
 // 텍스트 전체 해석. opts: { names, memoryParser }
 function parse(text, opts = {}) {
-  const n = normalize(text, opts);
-  if (!n.core) return null;
+  const n0 = normalize(text, opts);
+  if (!n0.core) return null;
+  const first = parseNorm(n0, opts);
+  if (first) return first;
+  const v = jwoVariant(n0);
+  if (!v) return null;
+  const r = matchRules(v);
+  return r;
+}
 
-  if (STOP_RE.test(n.compactAll)) return { intent: 'tts.stop', args: {}, confidence: 1, norm: n };
-
+function matchRules(n) {
   for (const r of RULES) {
     const m = n.core.match(r.re) || (n.compactAll !== n.core ? n.compactAll.match(r.re) : null);
     if (!m) continue;
@@ -226,6 +245,15 @@ function parse(text, opts = {}) {
     if (r.intent.startsWith('timer.') && 'ms' in res.args && res.args.ms !== null && !Number.isFinite(res.args.ms)) continue;
     return res;
   }
+  return null;
+}
+
+function parseNorm(n, opts) {
+
+  if (STOP_RE.test(n.compactAll)) return { intent: 'tts.stop', args: {}, confidence: 1, norm: n };
+
+  const hit = matchRules(n);
+  if (hit) return hit;
 
   // 기억 요청: 기억 팀 해석기 사용(부분 일치이므로 전하기·방법 질문을 걸러낸다)
   const mp = opts.memoryParser || (memoryIntent && memoryIntent.parseMemoryIntent);

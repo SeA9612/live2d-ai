@@ -242,6 +242,10 @@ function init(ctx, deps = {}) {
     'window.sit': async () => {
       const p = placement();
       if (!p || !p.sitOn) return notReady('앉기');
+      // 이미 앉아 있으면 그대로 있는다("지금 거기에 앉아 있어" — 2026-11-11 입회 검증)
+      const cur = placeState();
+      if (cur && !cur.busy && cur.pose === 'sit' && cur.target != null) return ok('[동작:nod] 응, 여기 앉아 있을게.');
+      if (cur && !cur.busy && cur.pose === 'sitFloor') return ok('[동작:nod] 응, 여기 바닥에 앉아 있을게.');
       const wins = listWindows();
       if (!wins) return notReady('창 찾기');
       const me = charRect();
@@ -254,6 +258,16 @@ function init(ctx, deps = {}) {
       const r = await p.sitOn(target.hwnd);
       if (r && r.ok === false) return bad(r.message || '앉지 못했어.');
       return ok(`[동작:nod] "${shortTitle(target.title)}" 창 위에 앉아 있을게.`);
+    },
+
+    // "바닥으로 내려와", "내려와", "바닥에 앉아 있어": 창 위에 있었으면 내려와서 바닥(작업 표시줄 위)에 앉는다
+    'window.sitFloor': async () => {
+      const p = placement();
+      if (!p || !p.sitFloor) return notReady('바닥에 앉기');
+      const cur = placeState();
+      if (cur && !cur.busy && cur.pose === 'sitFloor') return ok('[동작:nod] 응, 바닥에 앉아 있을게.');
+      const from = cur && (cur.pose === 'sit' || cur.pose === 'lean');
+      return relay(p.sitFloor(), from ? '[동작:nod] 내려와서 바닥에 앉았어.' : '[동작:nod] 여기 바닥에 앉아 있을게.');
     },
 
     'window.lean': async (args) => {
@@ -502,6 +516,11 @@ function init(ctx, deps = {}) {
     return [...wins].sort((a, b) => dist(a) - dist(b))[0];
   }
 
+  function placeState() {
+    const p = placement();
+    try { return p && p.getState ? p.getState() : null; } catch { return null; }
+  }
+
   // 'user' 말고 남은 숨김 이유(전체화면 등). 창 팀 getHideReasons → state().hideReasons 순
   function otherHideReasons() {
     const w = winMod();
@@ -622,6 +641,8 @@ function init(ctx, deps = {}) {
   function looksLikeAnswer(parsed) {
     if (!['window.sit', 'window.stopRoam', 'window.hide'].includes(parsed.intent)) return false;
     if (!/있어(?:요)?$/.test(parsed.norm.core)) return false;
+    // 자리를 가리키는 말(바닥·창·거기·여기·저기)이 있으면 대답이 아니라 자리 지시로 본다("거기 바닥에 앉아 있어")
+    if (/바닥|창|거기|여기|저기/.test(parsed.norm.core)) return false;
     return Boolean(lastAssistant && now() - lastAssistant.ts < QUESTION_WINDOW_MS && /\?\s*$/.test(lastAssistant.text.trim()));
   }
 

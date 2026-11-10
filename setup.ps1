@@ -26,5 +26,5 @@ Write-Host "`n[4/4] 음성 인식·음성 합성 준비 (Whisper 모델 약 1.6G
 & powershell -ExecutionPolicy Bypass -File "voice\setup.ps1"
 if ($LASTEXITCODE -ne 0) { Write-Warning "음성 준비 실패: 채팅은 쓸 수 있습니다. 나중에 voice\setup.ps1 을 다시 실행하세요." }
 
-Write-Host "`n설치 완료. 실행: npm start  (또는 start.cmd)"
+Write-Host "`n설치 완료. 실행: start.cmd (또는 npm.cmd start)"
 Write-Host "AI 연결: Claude Code 또는 Codex 앱에 구독 계정으로 로그인되어 있어야 합니다. 설정 > AI 연결 에서 확인하세요."

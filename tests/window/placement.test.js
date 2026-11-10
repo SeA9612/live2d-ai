@@ -244,3 +244,50 @@ test('show(): 사용자 숨김을 풀어도 전체화면이면 이유를 돌려�
   const s2 = setup({ hidden: ['user'] });
   assert.equal(s2.p.show().stillHidden, undefined);
 });
+
+// ───── 2026-11-11 입회 검증: 앉은 창 최소화했는데 안 내려옴 ─────
+test('앉은 뒤 같은 창에 다시 앉기 → 그대로(추적 유지), 앉을 수 없는 창 거절 → 추적 유지, 그 뒤 최소화하면 바닥으로', async () => {
+  const win = { hwnd: 9, rect: { x: 1700, y: 700, width: 800, height: 500 }, minimized: false };
+  const maxed = { hwnd: 4, rect: { x: 0, y: 0, width: 2560, height: 1392 }, minimized: false }; // 위 공간 없음
+  const s = setup({ windows: { 9: win, 4: maxed } });
+  assert.equal((await s.p.sitOn(9)).ok, true);
+  const y0 = s.b.y;
+  const again = await s.p.sitOn(9);
+  assert.equal(again.ok, true);
+  assert.equal(again.already, true);
+  assert.ok(s.trackedSet.has(9));
+  const r = await s.p.sitOn(4);
+  assert.equal(r.ok, false);
+  assert.equal(s.p.getState().pose, 'sit');
+  assert.equal(s.p.getState().target, 9);
+  assert.ok(s.trackedSet.has(9), '거절해도 추적을 끊지 않음');
+  assert.equal(s.b.y, y0);
+  // 실제 추적기가 내는 최소화 이벤트
+  s.bus.emitEvent('window.targetChanged', { hwnd: 9, rect: null, state: 'minimized' });
+  await new Promise((res) => setTimeout(res, 600));
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679, '작업 영역 바닥');
+  assert.ok(s.events.some((e) => e.type === 'window.placementLost'));
+});
+
+test('앉아 있는데 대상 추적이 끊긴 채 명령이 끝나면 공중에 남지 않고 내려온다', async () => {
+  const win = { hwnd: 9, rect: { x: 1700, y: 700, width: 800, height: 500 }, minimized: false };
+  const s = setup({ windows: { 9: win } });
+  await s.p.sitOn(9);
+  delete s.p.tracker; // 아래에서 쓰지 않음
+  s.p.tracker = { getWindow: () => null, listWindows: () => [], track() {}, untrack() {} };
+  const r = await s.p.leanOn(9); // 창을 못 찾음 → 실패, _run이 대상 연결을 끊음
+  assert.equal(r.ok, false);
+  await new Promise((res) => setTimeout(res, 600));
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679);
+});
+
+test('이미 바닥에 앉아 있으면 sitFloor는 그대로', async () => {
+  const s = setup({ floorFeet: { x: 200, y: 545 } });
+  await s.p.sitFloor();
+  const n = s.events.length;
+  const r = await s.p.sitFloor();
+  assert.equal(r.already, true);
+  assert.equal(s.events.length, n);
+});

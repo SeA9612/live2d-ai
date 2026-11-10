@@ -72,6 +72,15 @@ class Placement {
 
   // 창 위 가장자리에 앉기
   sitOn(hwnd) {
+    // 이미 그 창 위에 앉아 있으면 그대로(추적을 끊지 않는다)
+    if (this.state.pose === 'sit' && this.state.target === Number(hwnd) && !this.state.busy) return Promise.resolve({ ok: true, message: '이미 앉아 있어요', already: true });
+    // 갈 수 없는 창이면 지금 상태(앉기·추적)를 건드리지 않고 거절한다.
+    // (이전: _run이 먼저 추적을 끊어, 거절 뒤 창을 최소화해도 내려오지 않았다 — 2026-11-11 입회 검증)
+    {
+      const w = this.tracker.getWindow(hwnd);
+      if (!w || w.minimized || !w.rect) return Promise.resolve(fail('그 창을 찾을 수 없어요'));
+      if (!this._sitPos(w.rect, this.host.anchors(), this.host.getBounds(), this.host.getDisplays(), null)) return Promise.resolve(fail('그 창 위에는 앉을 자리가 없어요'));
+    }
     return this._run('sitOn', async (tk) => {
       const w = this.tracker.getWindow(hwnd);
       if (!w || w.minimized || !w.rect) return fail('그 창을 찾을 수 없어요');
@@ -100,6 +109,7 @@ class Placement {
   // 바닥(작업 영역 아래 가장자리 = 작업 표시줄 위)에 앉기. 아래에 창이 없을 때 "앉아 있어"가 쓴다.
   // 다리는 렌더러가 앞으로 뻗은 바닥 앉기 자세(sitFloor)로 그리고, 그때의 발끝(floorFeet)이 바닥선에 닿게 창을 내린다.
   sitFloor() {
+    if (this.state.pose === 'sitFloor' && !this.state.busy) return Promise.resolve({ ok: true, message: '이미 바닥에 앉아 있어요', already: true });
     return this._run('sitFloor', async (tk) => {
       const a = this.host.anchors();
       const d = this._currentDisplay();
@@ -245,6 +255,10 @@ class Placement {
       this.state.task = null;
       if (this.state.pose === 'walk' || this.state.pose === 'transition') this._setPose('stand');
       this._emitState();
+      // 창 위 앉기·기대기인데 대상 창 추적이 끊겼으면(실패한 명령 등) 공중에 남지 않게 바닥으로 내려온다
+      if ((this.state.pose === 'sit' || this.state.pose === 'lean') && this.state.target == null && task !== 'drop') {
+        this._drop('앉아 있던 창을 놓쳤어요');
+      }
     }
     return res || ok('');
   }

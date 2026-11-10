@@ -44,7 +44,7 @@ function makeCtx(overrides = {}) {
 
 test('태그 분리: 감정·동작은 본문에서 빠진다', () => {
   const r = parseReply('[감정:joy][동작:nod] 좋아, 같이 하자!');
-  assert.deepStrictEqual(r, { text: '좋아, 같이 하자!', emotion: 'joy', gesture: 'nod' });
+  assert.deepStrictEqual(r, { text: '좋아, 같이 하자!', emotion: 'joy', gesture: 'nod', action: null });
   assert.strictEqual(parseReply('[감정:unknown] 안녕').emotion, null);
   assert.strictEqual(toSpeech('**굵게** `코드` https://a.b/c'), '굵게 코드 링크');
 });
@@ -322,5 +322,45 @@ test('G2: 화면을 가리키는 질문에만 화면을 붙인다', async () => 
   sent = [];
   for (const t of no) await ctx.modules.conversation.handleUserInput(t, 'chat');
   assert.deepStrictEqual(sent, no.map(() => false));
+  bus.removeAllListeners();
+});
+
+test('LLM이 고른 안전한 동작은 실행하고, 목록 밖 동작·자발 발화는 실행하지 않는다', async () => {
+  const runs = [];
+  let reply = '[실행:window.goToDisplay:2] 응, 2번 모니터로 갈게!';
+  const ctx = makeCtx({
+    llm: { chat: async () => ({ text: reply }) },
+    commands: { tryHandle: async () => ({ handled: false }), execute: async (intent, args, c) => { runs.push({ intent, args, origin: c.origin }); return { ok: true, message: '갔어' }; } },
+  });
+  const seen = record(['reply.text']);
+  await ctx.modules.conversation.handleUserInput('2번 모니터로 가죠', 'voice');
+  assert.deepStrictEqual(runs, [{ intent: 'window.goToDisplay', args: { display: 2 }, origin: 'user_voice' }]);
+  assert.strictEqual(seen.pop().text, '응, 2번 모니터로 갈게!');
+  // 목록에 없는 동작(화면 잠금)은 실행하지 않는다
+  reply = '[실행:system.lock] 잠글게';
+  await ctx.modules.conversation.handleUserInput('잠가', 'chat');
+  assert.strictEqual(runs.length, 1);
+  // 자발 발화에서는 실행하지 않는다
+  reply = '[실행:window.stepAside] 비킬게';
+  await ctx.modules.conversation.speakSpontaneous({ kind: 'proactive', instruction: 'x' });
+  assert.strictEqual(runs.length, 1);
+  bus.removeAllListeners();
+});
+
+test('동작 실행이 실패하면 했다고 말하지 않고 실제 결과를 말한다', async () => {
+  const ctx = makeCtx({
+    llm: { chat: async () => ({ text: '[실행:window.lean] 기댈게!' }) },
+    commands: { tryHandle: async () => ({ handled: false }), execute: async () => ({ ok: false, message: '[감정:regret] 기댈 창을 못 찾았어.' }) },
+  });
+  const seen = record(['reply.text']);
+  await ctx.modules.conversation.handleUserInput('이 창에 기대죠', 'voice');
+  assert.strictEqual(seen.pop().text, '기댈 창을 못 찾았어.');
+  bus.removeAllListeners();
+});
+
+test('동작 실행 안내는 사용자 대화 지시문에만 들어간다', async () => {
+  const ctx = makeCtx({});
+  assert.match(await ctx.modules.conversation.buildSystem({ query: '', purpose: 'chat' }), /\[동작 실행 —/);
+  assert.doesNotMatch(await ctx.modules.conversation.buildSystem({ query: '', purpose: 'proactive' }), /\[동작 실행 —/);
   bus.removeAllListeners();
 });

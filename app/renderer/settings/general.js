@@ -7,7 +7,7 @@ const FIELDS = [
   { key: 'voice.outputEnabled', type: 'bool', label: '음성으로 답하기', help: '끄면 채팅으로만 답합니다. 마이크와는 별개입니다.' },
   { key: 'window.alwaysOnTop', type: 'bool', label: '항상 위에 표시', help: '끄면 다른 창 뒤로 갈 수 있습니다.' },
   { key: 'window.clickThrough', type: 'bool', label: '캐릭터까지 클릭 통과', help: '켜면 캐릭터를 눌러도 뒤의 창이 눌립니다.' },
-  { key: 'window.fullscreenHide', type: 'bool', label: '전체화면일 때 숨기기', help: '게임·영상 전체화면 중에는 숨고 끝나면 돌아옵니다.' },
+  { key: 'window.fullscreenHide', type: 'bool', label: '전체화면일 때 숨기기 (끄면 전체화면 중에도 표시)', help: '켜 두면 게임·영상 전체화면 중에는 숨고 끝나면 돌아옵니다. 끄면 전체화면 위에도 계속 보입니다.' },
   { key: 'window.roam', type: 'bool', label: '자동으로 돌아다니기', help: '켜면 화면 안과 모니터 사이를 걸어 다닙니다.' },
   { key: 'window.scale', type: 'range', min: 0.3, max: 3, step: 0.05, label: '캐릭터 크기' },
 ];

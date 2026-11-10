@@ -616,3 +616,84 @@ test('크기 왕복: 작아져 → 커져, 커져 → 작아져가 원래 크기
   assert.equal(s.settings.values['window.scale'], 1.26);
   for (const v of w.calls.filter((c) => c[0] === 'setScale').map((c) => c[1])) assert.ok(v >= 0.3 && v <= 3);
 });
+
+// ───── 2026-11-11 사용자 입회 검증 C절(실제 음성 인식 문장 그대로) ─────
+function liveWin({ pose = 'stand', target = null, windows } = {}) {
+  const w = makeWindowMod({ windows: windows || [{ hwnd: 7, title: '홈 - 파일 탐색기', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  const st = { pose, target, busy: false };
+  w.placement.getState = () => ({ ...st });
+  w.placement.sitOn = (h) => { w.calls.push(['sitOn', h]); st.pose = 'sit'; st.target = h; return Promise.resolve({ ok: true }); };
+  w.placement.sitFloor = () => { w.calls.push(['sitFloor']); st.pose = 'sitFloor'; st.target = null; return Promise.resolve({ ok: true }); };
+  return { w, st };
+}
+
+test('입회 C: "앉아 있어" → 창 위, 이어서 "지금 거기에 앉아 있어" → 그대로 앉아 있음', async () => {
+  const { w } = liveWin();
+  const s = setup({ modules: { window: w } });
+  const r1 = await s.say('앉아 있어', 'user_voice');
+  assert.deepEqual(w.calls.pop(), ['sitOn', 7]);
+  assert.match(r1.message, /홈 - 파일 탐색기/);
+  const r2 = await s.say('지금 거기에 앉아 있어', 'user_voice');
+  assert.equal(r2.handled, true);
+  assert.equal(r2.ok, true);
+  assert.match(r2.message, /응, 여기 앉아 있을게/);
+  assert.equal(w.calls.length, 0, '다시 앉으려 하지 않음');
+});
+
+test('입회 C: "바닥으로 내려와" / "내려와" / "거기 바닥에 앉아 있어" → 바닥 앉기', async () => {
+  for (const t of ['바닥으로 내려와', '내려와', '바닥에 앉아', '바닥에 앉아 있어', '거기 바닥에 앉아 있어']) {
+    const { w } = liveWin({ pose: 'sit', target: 7 });
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls.pop(), ['sitFloor'], t);
+    assert.match(r.message, /바닥에 앉/, t);
+  }
+  // 이미 바닥이면 그대로
+  const { w } = liveWin({ pose: 'sitFloor' });
+  const s = setup({ modules: { window: w } });
+  assert.match((await s.say('바닥에 앉아 있어')).message, /응, 바닥에 앉아 있을게/);
+  assert.equal(w.calls.length, 0);
+  // 질문은 명령 아님
+  assert.equal((await s.say('바닥에 앉아 있어?')).handled, false);
+});
+
+test('입회 C: 캐릭터가 방금 물었어도 "거기 바닥에 앉아 있어"(두 번)는 명령', async () => {
+  const { w } = liveWin();
+  const s = setup({ modules: { window: w } });
+  s.bus.emitEvent('chat.message', { role: 'assistant', text: '어디에 있을까?', kind: 'reply' });
+  for (let i = 0; i < 2; i++) {
+    const r = await s.say('거기 바닥에 앉아 있어', 'user_voice');
+    assert.equal(r.handled, true);
+    assert.equal(r.ok, true);
+  }
+  assert.deepEqual(w.calls, [['sitFloor']], '두 번째는 이미 바닥이라 그대로');
+  // 자리 말이 없는 "앉아 있어"는 여전히 대답으로 본다
+  s.bus.emitEvent('chat.message', { role: 'assistant', text: '지금 뭐 하고 있어?', kind: 'reply' });
+  assert.equal((await s.say('앉아 있어')).handled, false);
+  // 창 위 앉기 + 자리 말
+  const { w: w2 } = liveWin();
+  const s2 = setup({ modules: { window: w2 } });
+  s2.bus.emitEvent('chat.message', { role: 'assistant', text: '피곤해?', kind: 'reply' });
+  assert.equal((await s2.say('여기 앉아 있어')).handled, true);
+  assert.deepEqual(w2.calls.pop(), ['sitOn', 7]);
+});
+
+test('입회 C: Whisper의 "죠" 어미 — "이 창에 기대죠", "이 창에 기대죠?", "2번 모니터로 가죠"', async () => {
+  const w = makeWindowMod({ windows: [{ hwnd: 7, title: '메모장', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  const s = setup({ modules: { window: w } });
+  for (const t of ['이 창에 기대죠', '이 창에 기대죠?']) {
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls.pop(), ['leanOn', 7], t);
+  }
+  await s.say('2번 모니터로 가죠', 'user_voice');
+  assert.deepEqual(w.calls.pop(), ['goToDisplay', 1]);
+  for (const [t, intent] of [['오른쪽 아래로 가죠', 'window.moveTo'], ['설정 열어조', 'ui.settings'], ['숨어쥬', 'window.hide'], ['크게 해죠', 'window.scale']]) {
+    assert.equal(s.api.parse(t).intent, intent, t);
+  }
+  // 질문·맞장구는 명령이 되지 않는다
+  for (const t of ['앉아 있죠?', '그렇죠?', '맞죠', '좋죠', '바닥에 앉아 있어?']) assert.equal(s.api.parse(t), null, t);
+  // 원래 '져'로 끝나는 명령은 그대로
+  assert.deepEqual(s.api.parse('조금 작아져').args, { dir: 'down' });
+});
