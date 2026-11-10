@@ -1,8 +1,32 @@
+# 의존성·빌드
+node_modules/
+dist/
+voice/.venv/
+__pycache__/
+*.pyc
+
+# 개인 기록·설정 (GitHub에 올리지 않음)
+기억/
+설정/
+*.log
+
+# 라이선스상 저장소에 포함하지 않는 외부 자료 (설치 시 받음)
+vendor/cubism/
+models-cache/
+
+# 원본 모델 자료는 저장소 밖(자료 폴더)에 둔다. 앱용 추출본은 parts/ 아래.
+parts/외형/*/runtime-original/
+
+# 임시
+_repo_clone/
+*.tmp
 .env
+
+# 0.0.1v부터 있던 항목
 .env.*
 !.env.example
-*.log
-__pycache__/
-node_modules/
 .DS_Store
 Thumbs.db
+
+# Claude Code 개인 설정
+.claude/settings.local.json
