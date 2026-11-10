@@ -84,7 +84,7 @@ function affine() {
 async function load(info) {
   const key = JSON.stringify(info && [info.reason, info.appearance && info.appearance.id, info.appearance && info.appearance.manifest.importedAt,
     info.motionSet && info.motionSet.id, info.motionSet && info.motionSet.manifest.importedAt, info.appearance && info.appearance.manifest.tuning,
-    info.expressionsId || null]); // 표정 묶음만 바꾼 조합도 다시 불러온다
+    info.expressionsId || null, info.overridesKey || null]); // 표정 묶음·개별 배정만 바꾼 조합도 다시 불러온다
   if (key === S.loadKey) return; // 같은 내용 중복 알림
   S.loadKey = key;
   S.leanElbowU = null;
@@ -207,8 +207,15 @@ function motionsForTag(tag) {
   return ids.filter((id) => S.model && S.model.motions.has(id));
 }
 
+// 사용자가 개별 모션을 배정한 태그인가(그러면 절차적 손짓보다 개별 모션을 먼저)
+function userTag(tag) { return !!(S.motionSet && S.motionSet.userTags && S.motionSet.userTags.includes(tag)); }
+
 function playTag(tag, priority = 2) {
   if (!S.ready) return false;
+  if (userTag(tag)) {
+    const ids = motionsForTag(tag);
+    if (ids.length && S.model.startMotion(ids[0], Math.max(priority, 2))) return true;
+  }
   if (tag === 'nod' || tag === 'tilt' || tag === 'shake') {
     const ids = motionsForTag(tag);
     if (ids.length && S.model.startMotion(ids[0], priority)) return true;
@@ -414,6 +421,7 @@ api.on((ev) => {
       ui.setThinking(ev.state === 'thinking' || ev.state === 'working');
       ui.setSpeaking(ev.state === 'speaking');
       if (ev.state === 'thinking' && Math.random() < 0.6) playTag('think', 2);
+      if (userTag(ev.state)) playTag(ev.state, 2); // 상태(listening·speaking 등)에 배정한 개별 모션
       break;
     case 'char.expression': if (S.beh) S.beh.setExpression(ev.name || 'neutral', ev.intensity == null ? 1 : ev.intensity, ev.durationMs ? ev.durationMs / 1000 : 12); break;
     case 'char.motion': playTag(ev.tag, ev.priority || 2); break;
@@ -421,6 +429,8 @@ api.on((ev) => {
       S.poseEv = ev;
       S.poseState = ev.pose;
       if (S.loco) S.loco.setPose(ev);
+      // 걷기·앉기 등 절차적 자세: 완전 호환 개별 모션을 배정했으면 다리 변형은 그대로 두고 함께 재생
+      if (ev.pose !== 'transition' && userTag(ev.pose)) playTag(ev.pose, 2);
       break;
     case 'char.lookAt':
       if (S.beh && Number.isFinite(ev.x) && Number.isFinite(ev.y) && S.cursor && S.cursor.win) {

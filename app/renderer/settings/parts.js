@@ -50,6 +50,7 @@ async function refresh() {
     ex.appendChild(d);
   }
   renderCombos(state.combos || []);
+  await refreshSingles();
   if (!$('src').value) $('src').value = state.sourceDir || '';
   await check();
   await preview();
@@ -93,6 +94,91 @@ async function doImport(kind) {
   await refresh();
 }
 
+// ───── 개별 동작·표정 ─────
+const SG_LEVEL = { full: '완전 호환', partial: '일부 호환', incompatible: '호환 안 됨', unknown: '검사 불가' };
+const SG_BADGE = { full: 'full', partial: 'partial', incompatible: 'invalid', unknown: 'needs-setup' };
+let sg = null;
+
+async function refreshSingles() {
+  sg = await api.rpc('parts.singleList');
+  const dl = $('sgTagList');
+  dl.innerHTML = '';
+  for (const t of [...sg.knownTags, ...sg.expressionNames]) { const o = document.createElement('option'); o.value = t; dl.appendChild(o); }
+  const ov = $('sgOverrides');
+  ov.innerHTML = '';
+  const rows = [...Object.entries(sg.overrides.tags).map(([k, id]) => ['tag', k, id]), ...Object.entries(sg.overrides.expressions).map(([k, id]) => ['expression', k, id])];
+  if (!rows.length) ov.textContent = '배정된 개별 항목 없음(모두 움직임 묶음 기본값).';
+  for (const [kind, key, id] of rows) {
+    const d = el('div', null, `${kind === 'tag' ? '동작' : '표정'} ${key} → ${id} `);
+    const b = el('button', 'btn', '해제');
+    b.style.padding = '2px 8px';
+    b.onclick = async () => { await api.rpc('parts.singleAssign', kind === 'tag' ? { tag: key, id: null } : { expression: key, id: null }); await refreshSingles(); };
+    d.appendChild(b);
+    ov.appendChild(d);
+  }
+  const box = $('singles');
+  box.innerHTML = '';
+  for (const it of sg.items) {
+    const d = el('div', 'item');
+    d.style.cursor = 'default';
+    const n = el('div', 'name', `${it.name} `);
+    n.appendChild(el('span', `badge ${SG_BADGE[it.compat.level]}`, SG_LEVEL[it.compat.level] || it.compat.level));
+    d.appendChild(n);
+    const what = it.kind === 'motion' ? `동작 · 태그 ${it.tags.join(', ')} · ${it.duration ? `${it.duration.toFixed(1)}초` : ''}` : `표정 · ${it.exprName}`;
+    d.appendChild(el('small', null, `${it.id} · ${what}${it.compat.reason ? ` · ${it.compat.reason}` : ''}`));
+    const row = el('div', null);
+    row.style.marginTop = '6px';
+    const pv = el('button', 'btn', '미리보기');
+    pv.onclick = async () => {
+      const f = await api.rpc('parts.singleFile', { id: it.id });
+      const okp = window.L2DPreview && window.L2DPreview.playSingle ? await window.L2DPreview.playSingle($('pv'), f) : false;
+      $('sgMsg').textContent = okp ? `${it.name} 미리보기 중` : '미리보기를 하지 못했어요(외형이 없거나 파일 문제)';
+    };
+    row.appendChild(pv);
+    const sel = document.createElement('select');
+    sel.style.marginLeft = '6px';
+    for (const t of it.kind === 'motion' ? [...new Set([...it.tags, ...sg.knownTags])] : [...new Set([it.exprName, ...sg.expressionNames])]) {
+      const o = document.createElement('option'); o.value = t; o.textContent = t; sel.appendChild(o);
+    }
+    row.appendChild(sel);
+    const as = el('button', 'btn', '이 동작에 배정');
+    as.style.marginLeft = '4px';
+    as.disabled = it.compat.level === 'incompatible';
+    as.onclick = async () => {
+      const r = await api.rpc('parts.singleAssign', it.kind === 'motion' ? { tag: sel.value, id: it.id } : { expression: sel.value, id: it.id });
+      $('sgMsg').textContent = r.ok ? `${sel.value}에 ${it.name}을(를) 배정했어요.` : `배정하지 못했어요: ${r.message}`;
+      await refreshSingles();
+    };
+    row.appendChild(as);
+    const del = el('button', 'btn danger', '삭제');
+    del.style.marginLeft = '6px';
+    del.onclick = async () => {
+      if (!confirm(`"${it.name}" 개별 항목을 지울까요? 배정된 곳은 묶음 기본값으로 돌아가요.`)) return;
+      const r = await api.rpc('parts.singleRemove', { id: it.id });
+      $('sgMsg').textContent = r.ok ? '지웠어요.' : `지우지 못했어요: ${r.message}`;
+      await refreshSingles();
+    };
+    row.appendChild(del);
+    d.appendChild(row);
+    box.appendChild(d);
+  }
+  if (!sg.items.length) box.appendChild(el('p', 'desc', '등록된 개별 동작·표정이 없어요.'));
+}
+
+$('sgImport').onclick = async () => {
+  const srcFile = $('sgSrc').value.trim();
+  if (!srcFile) { $('sgMsg').textContent = '파일 경로를 넣어 주세요.'; return; }
+  const isExpr = /\.exp3\.json$/i.test(srcFile);
+  const t = $('sgTags').value.trim();
+  const r = await api.rpc('parts.singleImport', { srcFile, id: $('sgId').value.trim() || undefined, tags: isExpr ? undefined : t, exprName: isExpr ? (t || undefined) : undefined, assign: $('sgAssign').checked });
+  if (!r.ok) { $('sgMsg').textContent = `등록하지 못했어요: ${r.message}`; return; }
+  let msg = `${r.replaced ? '교체' : '등록'}했어요: ${r.id} (${SG_LEVEL[r.compat.level] || r.compat.level})`;
+  if (r.assigned === true) msg += ' · 배정함';
+  else if (r.assigned === false) msg += ` · 배정 못 함: ${r.assignMessage}`;
+  $('sgMsg').textContent = msg;
+  await refreshSingles();
+};
+
 function renderCombos(list) {
   const box = $('combos');
   box.innerHTML = '';
@@ -104,6 +190,7 @@ function renderCombos(list) {
     d.appendChild(n);
     const parts = [`외형 ${c.appearance || '없음'}`, `움직임 ${c.motionSet || '없음'}`, `표정 ${c.expressions || '자동'}`];
     if (c.voice) parts.push(`목소리 ${c.voice.engine || '-'}${c.voice.voiceId ? `/${c.voice.voiceId}` : ''}`);
+    if (c.overrides) parts.push(`개별 배정 ${Object.keys(c.overrides.tags).length + Object.keys(c.overrides.expressions).length}개`);
     d.appendChild(el('small', null, parts.join(' · ')));
     const row = el('div', null);
     row.style.marginTop = '6px';

@@ -17,6 +17,15 @@ const TOMB_FILE = path.join(DIRS.forgotten, 'tombstones.json');
 const DEL_LOG = path.join(DIRS.longTerm, '삭제기록.jsonl');
 const BACKUP_FILES = { long: '장기기억.json', tomb: '잊은항목.json', log: '삭제기록.jsonl' };
 const QUOTE_MIN = 4; // 이보다 짧은 장기 기억은 "그대로 인용" 판정에 쓰지 않는다(지나친 가림 방지)
+// 잊은 장기 기억에서 '고유 값'으로 보지 않는 흔한 낱말(조사를 뗀 형태). 이 낱말만으로는 다른 기록을 가리지 않는다.
+const GENERIC = new Set([
+  '이름', '강아지', '고양', '고양이', '반려견', '반려묘', '생일', '주소', '번호', '전화', '전화번호', '휴대폰', '이메일', '메일',
+  '회사', '직장', '학교', '친구', '엄마', '아빠', '가족', '동생', '언니', '오빠', '누나', '형', '사람', '좋아하는', '싫어하는',
+  '좋아해', '싫어해', '음식', '취미', '오늘', '내일', '어제', '지금', '예전', '요즘', '비밀번호', '비밀', '힌트', '진짜', '정말',
+  '우리', '나의', '저의', '내가', '제가', '이야기', '사는', '살아', '있어', '있는', '했어', '하는', '이야', '이에요', '입니다',
+]);
+// 값 낱말 끝에 붙는 흔한 어미(조사 떼기에서 빠지는 것). 뗀 형태도 값으로 본다.
+const VALUE_ENDINGS = ['이에요', '예요', '이고', '이야', '이라', '라고', '인데', '는데', '고', '야', '요', '라', '지'];
 const BACKUP_KEEP = 7;
 const SUMMARY_CHUNK = 20; // 이만큼 쌓이면 요약
 const SUMMARY_KEEP_RECENT = 10; // 최근 차례는 요약하지 않고 원문으로 둔다
@@ -70,7 +79,6 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   let items = []; // 장기 기억
   let tombs = []; // 잊은 항목
   let delLog = []; // 삭제·잊기 이력(삭제기록.jsonl)
-  let quoteState = null; // 잊은 장기 기억 원문 인용 판정 캐시(항목·잊은 항목이 바뀌면 비움)
   let summarizer = null;
   let summarizing = null;
   let problem = null; // { dir, error }
@@ -187,7 +195,6 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     tombs = dedupe(tombRead.data);
     delLog = readDelLog();
     const changed = applyDelLog();
-    quoteState = null;
     const recovered = (r) => r.from !== 'main' && r.from !== 'none';
     stats.recovered = [longRead, tombRead].filter(recovered)
       .map((r) => ({ file: r.rel, from: r.from, corruptCopy: r.corruptCopy || null }));
@@ -307,71 +314,181 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   }
 
   // ---------- 잊은 항목 판정 ----------
-  // ts가 잊은 시점 이전인 내용만 가린다(잊은 뒤 새로 나눈 대화·새 장기 기억은 별개).
-  function tombMatches(t, str) {
-    const c = text.compact(str);
-    if (!c) return false;
-    if (t.terms.length && t.terms.every((term) => c.includes(text.compact(term)))) return true;
-    for (const p of t.phrases || []) {
-      if (c.includes(text.compact(p))) return true;
-    }
-    return false;
+  // 잊은 항목(tomb) 하나에 대해 기록·요약을 가리는 규칙:
+  //  ① 잊은 시점 이전 내용 중 query 핵심어(terms)를 모두 포함
+  //  ② 잊은 시점 이전 내용 중 지운 장기 기억의 숫자 묶음(phrases, 예: "3월 5일") 포함
+  //  ③ 잊은 시점 이전 기록·요약 중 지운 장기 기억의 고유 값(valueGroups: 값 낱말 해시 묶음, 예: "초코") 포함 (N-01)
+  //  ④ 시점과 무관하게, 캐릭터 기록이 지운 장기 기억 원문 전체를 그대로 인용 (B-01 보강, quoteHit)
+  // 장기 기억 자체에는 ①②만 적용한다(사용자가 따로 기억시킨 다른 항목은 지우지 않음).
+  // 판정 결과는 기록·요약마다 캐시하고, 잊은 항목이 바뀔 때만 다시 계산한다(N-04).
+  const hidden = new Map(); // 'rec:id' | 'sum:id' → bool
+  const feats = new Map(); // 같은 키 → { text, c: 압축 원문, tok: 낱말 해시 Set(지연 계산) }
+  const tokMemo = new Map(); // 낱말 → 해시
+  const tombAux = new WeakMap();
+  let recById = new Map();
+  let liveSet = null; // 현재 장기 기억 원문 해시
+
+  function tokHash(tok) {
+    let h = tokMemo.get(tok);
+    if (!h) { h = hashOf(`v:${tok}`); if (tokMemo.size < 200000) tokMemo.set(tok, h); }
+    return h;
   }
 
+  // 낱말과 조사를 한두 번 뗀 형태("초코랑" → "초코")의 해시 집합
+  const wordMemo = new Map(); // 낱말 → 해시 배열(조사 떼기 결과 재사용)
+  function tokenSet(str) {
+    const out = new Set();
+    for (const w of text.normalize(str).split(' ')) {
+      if (!w) continue;
+      let hs = wordMemo.get(w);
+      if (!hs) {
+        const s1 = text.stripParticle(w);
+        const s2 = text.stripParticle(s1);
+        hs = [...new Set([w, s1, s2])].map(tokHash);
+        if (wordMemo.size < 200000) wordMemo.set(w, hs);
+      }
+      for (const h of hs) out.add(h);
+    }
+    return out;
+  }
+
+  function feat(key, obj) {
+    let f = feats.get(key);
+    if (!f || f.text !== obj.text) { f = { text: obj.text, c: text.compact(obj.text), tok: null }; feats.set(key, f); }
+    return f;
+  }
+  function tokensOf(key, obj) {
+    const f = feat(key, obj);
+    if (!f.tok) f.tok = tokenSet(obj.text);
+    return f.tok;
+  }
+
+  function aux(t) {
+    let a = tombAux.get(t);
+    if (!a) {
+      a = {
+        terms: (t.terms || []).map((x) => text.compact(x)).filter(Boolean),
+        phrases: (t.phrases || []).map((x) => text.compact(x)).filter(Boolean),
+        groups: (t.valueGroups || []).filter((g) => Array.isArray(g) && g.length),
+      };
+      tombAux.set(t, a);
+    }
+    return a;
+  }
+
+  function tombMatchesC(t, c) {
+    if (!c) return false;
+    const a = aux(t);
+    if (a.terms.length && a.terms.every((x) => c.includes(x))) return true;
+    return a.phrases.some((p) => c.includes(p));
+  }
+  function tombMatches(t, str) { return tombMatchesC(t, text.compact(str)); }
+
+  // ts가 잊은 시점 이전인 내용만 가린다(①②). 장기 기억·외부 확인용.
   function isForgottenText(str, ts) {
+    const c = text.compact(str);
     for (const t of tombs) {
       if (ts !== undefined && ts > t.createdAt) continue;
-      if (tombMatches(t, str)) return true;
+      if (tombMatchesC(t, c)) return true;
     }
     return false;
   }
 
-  // 잊은 장기 기억 원문을 그대로 인용한 캐릭터 답변인지(잊은 시점 이후 기록 포함).
-  // 규칙: 캐릭터(assistant) 기록만 대상. 띄어쓰기·문장부호를 뺀 형태로 지운 장기 기억 원문 전체(4글자 이상)를
-  // 포함하면 가린다. 사용자가 잊은 뒤 직접 다시 말한 내용은 가리지 않는다. 같은 원문을 다시 "기억해줘"로
-  // 저장했다면(현재 장기 기억에 있음) 그 원문은 가리지 않는다.
-  function quoteIndex() {
-    if (quoteState) return quoteState;
-    const live = new Set(items.map((i) => textHash(i.text).h));
-    const byLen = new Map(); // n → Set(h)
-    for (const t of tombs) {
-      for (const q of t.itemHashes || []) {
-        if (!q || !q.h || !(q.n >= QUOTE_MIN) || live.has(q.h)) continue;
-        if (!byLen.has(q.n)) byLen.set(q.n, new Set());
-        byLen.get(q.n).add(q.h);
+  function liveHashes() {
+    if (!liveSet) liveSet = new Set(items.map((i) => textHash(i.text).h));
+    return liveSet;
+  }
+
+  // ④ 원문 인용: 캐릭터(assistant) 기록만. 띄어쓰기·문장부호를 뺀 형태로 지운 장기 기억 원문 전체(4글자 이상)를
+  // 포함하면 가린다. 원문 핵심어가 모두 들어 있는 기록만 실제로 비교한다(k: 핵심어 해시, 빠른 거르기).
+  // 사용자가 잊은 뒤 직접 다시 말한 내용은 가리지 않는다. 같은 원문을 다시 기억시켰다면 가리지 않는다.
+  function quoteHit(t, key, obj, f) {
+    for (const q of t.itemHashes || []) {
+      if (!q || !q.h || !(q.n >= QUOTE_MIN) || f.c.length < q.n || liveHashes().has(q.h)) continue;
+      if (Array.isArray(q.k) && q.k.length) {
+        const tok = tokensOf(key, obj);
+        if (!q.k.every((h) => tok.has(h))) continue;
+      }
+      for (let i = 0; i + q.n <= f.c.length; i++) if (hashOf(f.c.slice(i, i + q.n)) === q.h) return true;
+    }
+    return false;
+  }
+
+  function hiddenByTomb(t, key, obj, ts, role) {
+    const f = feat(key, obj);
+    if (ts === undefined || ts <= t.createdAt) {
+      if (tombMatchesC(t, f.c)) return true;
+      const groups = aux(t).groups;
+      if (groups.length) {
+        const tok = tokensOf(key, obj);
+        if (groups.some((g) => g.every((h) => tok.has(h)))) return true;
       }
     }
-    quoteState = { byLen, cache: new Map() };
-    return quoteState;
+    return role === 'assistant' && quoteHit(t, key, obj, f);
   }
 
-  function quotesForgotten(r) {
-    if (r.role !== 'assistant') return false;
-    const qs = quoteIndex();
-    if (!qs.byLen.size) return false;
-    if (r.id && qs.cache.has(r.id)) return qs.cache.get(r.id);
-    const c = text.compact(r.text);
-    let hit = false;
-    for (const [n, set] of qs.byLen) {
-      for (let i = 0; !hit && i + n <= c.length; i++) if (set.has(hashOf(c.slice(i, i + n)))) hit = true;
-      if (hit) break;
+  // 지운 장기 기억에서 고유 값 낱말을 뽑는다(③). query 핵심어·흔한 낱말(GENERIC)·짧은 낱말·숫자는 뺀다
+  // (숫자는 ②가 맡음). 잊기 이전 기록의 15% 넘게(10건 이상) 나오는 낱말도 흔한 말로 보고 뺀다.
+  // 이메일은 구성 낱말이 모두 함께 나올 때만 가린다. 해시만 저장하고 낱말 원문은 남기지 않는다.
+  function deriveValueGroups(hit, queryTerms, at) {
+    const q = new Set(queryTerms.map((x) => text.compact(x)));
+    const groups = new Map();
+    for (const i of hit) {
+      const emailParts = new Set();
+      for (const m of String(i.text).match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []) {
+        const parts = text.normalize(m).split(' ').filter((p) => p.length >= 2);
+        for (const p of parts) emailParts.add(p);
+        if (parts.length) groups.set(`@${parts.join(' ')}`, parts.map(tokHash));
+      }
+      for (const term of text.keyTerms(i.text)) {
+        const base = text.compact(term);
+        if (!base || emailParts.has(base)) continue; // 이메일 조각은 묶음으로만 가린다
+        // "초코고"·"초코야"처럼 어미가 붙은 값은 어미를 뗀 형태도 따로 본다(어느 한 형태만 나와도 가림).
+        const forms = new Set([base]);
+        for (const e of VALUE_ENDINGS) if (base.endsWith(e) && base.length - e.length >= 2) forms.add(base.slice(0, -e.length));
+        for (const c of forms) {
+          if (q.has(c) || GENERIC.has(c) || /\d/.test(c)) continue;
+          if (/^[a-z]+$/.test(c) ? c.length < 3 : c.length < 2) continue;
+          groups.set(c, [tokHash(c)]);
+        }
+      }
     }
-    if (r.id) qs.cache.set(r.id, hit);
-    return hit;
+    const before = records.filter((r) => r.ts <= at);
+    const out = [];
+    for (const [name, g] of groups) {
+      if (g.length === 1 && !name.startsWith('@')) {
+        let n = 0;
+        for (const r of before) if (tokensOf(`rec:${r.id}`, r).has(g[0])) n++;
+        if (n >= 10 && n > before.length * 0.15) continue;
+      }
+      out.push(g);
+    }
+    return out;
   }
 
-  function recordForgotten(r) { return isForgottenText(r.text, r.ts) || quotesForgotten(r); }
+  function recordForgotten(r) {
+    const key = `rec:${r.id}`;
+    let v = hidden.get(key);
+    if (v === undefined) {
+      v = tombs.some((t) => hiddenByTomb(t, key, r, r.ts, r.role));
+      hidden.set(key, v);
+    }
+    return v;
+  }
 
   function summaryForgotten(s) {
     if (s.empty || !s.text) return true;
-    const last = s.ts || 0;
-    if (isForgottenText(s.text, last)) return true;
-    // 잊은 원문을 바탕으로 만든 요약도 제외
-    if (Array.isArray(s.recordIds) && s.recordIds.length) {
-      const ids = new Set(s.recordIds);
-      if (records.some((r) => ids.has(r.id) && recordForgotten(r))) return true;
+    const key = `sum:${s.id}`;
+    let v = hidden.get(key);
+    if (v === undefined) {
+      v = tombs.some((t) => hiddenByTomb(t, key, s, s.ts || 0, null));
+      // 잊은 원문을 바탕으로 만든 요약도 제외
+      if (!v && Array.isArray(s.recordIds)) {
+        v = s.recordIds.some((id) => { const r = recById.get(id); return !!r && recordForgotten(r); });
+      }
+      hidden.set(key, v);
     }
-    return false;
+    return v;
   }
 
   // ---------- 검색 색인 (잊은 내용은 넣지 않음) ----------
@@ -384,11 +501,52 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     }
   }
 
+  function removeDoc(key) {
+    const d = docs.get(key);
+    if (!d) return;
+    for (const g of text.ngrams(d.obj.text)) {
+      const set = index.get(g);
+      if (!set) continue;
+      set.delete(key);
+      if (!set.size) index.delete(g);
+    }
+    docs.delete(key);
+  }
+
+  // 전체 다시 계산(시작·위치 변경·되돌리기·원문 삭제 등 드문 경우)
   function rebuildIndex() {
+    recById = new Map(records.map((r) => [r.id, r]));
+    hidden.clear();
+    liveSet = null;
     index.clear();
     docs.clear();
     for (const r of records) if (!recordForgotten(r)) addDoc('rec', r);
     for (const s of summaries) if (!summaryForgotten(s)) addDoc('sum', s);
+  }
+
+  // 잊은 항목 하나가 늘었을 때: 지금 보이는 것만 새 항목으로 다시 확인하고 색인에서 뺀다.
+  function applyNewTomb(t) {
+    for (const r of records) {
+      const key = `rec:${r.id}`;
+      const v = hidden.get(key);
+      if (v === true) continue;
+      if (v === undefined ? recordForgotten(r) : hiddenByTomb(t, key, r, r.ts, r.role)) {
+        hidden.set(key, true);
+        removeDoc(key);
+      }
+    }
+    for (const s of summaries) {
+      const key = `sum:${s.id}`;
+      hidden.delete(key);
+      if (summaryForgotten(s)) removeDoc(key);
+    }
+  }
+
+  // 장기 기억이 바뀌었을 때: 원문 인용 예외(④)에 걸리는 원문일 때만 다시 계산한다(N-04).
+  function itemsChanged(...texts) {
+    liveSet = null;
+    const hs = new Set(texts.filter((x) => typeof x === 'string').map((x) => textHash(x).h));
+    if (tombs.some((t) => (t.itemHashes || []).some((q) => hs.has(q.h)))) rebuildIndex();
   }
 
   function search(query, limit = 8) {
@@ -467,8 +625,9 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
       source: source === 'voice' ? 'voice' : 'chat',
       sessionId: sid || sessionId,
     };
-    if (records.some((r) => r.id === rec.id)) return rec;
+    if (recById.has(rec.id)) return rec;
     records.push(rec);
+    recById.set(rec.id, rec);
     appendRel(path.join(DIRS.records, `${dayOf(rec.ts)}.jsonl`), rec);
     if (!recordForgotten(rec)) addDoc('rec', rec);
     backupIfNeeded();
@@ -552,9 +711,8 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const item = { id: newId('k'), text: clean.slice(0, 2000), createdAt: ts, updatedAt: ts, sourceTurnId };
     items.push(item);
     const saved = writeJsonState('long');
-    quoteState = null;
-    // 잊었던 원문을 다시 기억시켰다면 그 원문을 인용한 답변도 다시 쓰일 수 있으므로 색인을 새로 만든다.
-    if (tombs.some((x) => (x.itemHashes || []).some((q) => q.h === textHash(clean).h))) rebuildIndex();
+    // 잊었던 원문을 다시 기억시켰다면 그 원문을 인용한 답변도 다시 쓰일 수 있으므로 그때만 다시 계산한다.
+    itemsChanged(item.text);
     backupIfNeeded();
     return { ...item, saved };
   }
@@ -566,22 +724,23 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     if (!item) throw new Error('없는 기억입니다');
     const clean = String(t || '').trim();
     if (!clean) throw new Error('내용이 비어 있습니다. 지우려면 삭제를 쓰세요');
+    const oldText = item.text;
     item.text = clean.slice(0, 2000);
     item.updatedAt = now();
     writeJsonState('long');
-    quoteState = null;
+    itemsChanged(oldText, item.text);
     return { ...item };
   }
 
   function deleteLongTerm(id) {
-    const before = items.length;
+    const gone = items.find((i) => i.id === id);
+    if (!gone) return false;
     items = items.filter((i) => i.id !== id);
-    if (items.length === before) return false;
     // 이력을 먼저 남긴다(fsync). 본 파일이 나중에 손상돼 .bak·백업에서 복구돼도 이 id는 다시 빠진다.
     logDeletion({ type: 'delete', itemIds: [id] });
     writeJsonState('long');
     scrubCopies();
-    quoteState = null;
+    itemsChanged(gone.text);
     return true;
   }
 
@@ -596,9 +755,12 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     // 지운 장기 기억의 구체적 값(날짜·번호 등)도 원문에서 가린다. 원문 전체는 남기지 않는다.
     const phrases = [];
     for (const i of hit) for (const p of text.numberPhrases(i.text)) if (!phrases.includes(p)) phrases.push(p);
-    // itemHashes: 지운 장기 기억 원문의 해시(원문 자체는 남기지 않음). 그 원문을 그대로 인용한 답변을 가리는 데 쓴다.
-    const itemHashes = hit.map((i) => textHash(i.text));
-    const tomb = { id: newId('f'), query: q, terms, phrases, itemHashes, createdAt: now(), deletedCount: hit.length };
+    // itemHashes: 지운 장기 기억 원문의 해시(+핵심어 해시 k). 그 원문을 그대로 인용한 답변을 가리는 데 쓴다.
+    const itemHashes = hit.map((i) => ({ ...textHash(i.text), k: text.keyTerms(i.text).map((x) => tokHash(text.compact(x))) }));
+    const at = now();
+    // valueGroups: 지운 장기 기억의 고유 값(예: 강아지 이름 "초코")을 담은 잊기 이전 기록도 가린다(N-01).
+    const valueGroups = deriveValueGroups(hit, terms, at);
+    const tomb = { id: newId('f'), query: q, terms, phrases, valueGroups, itemHashes, createdAt: at, deletedCount: hit.length };
     tombs.push(tomb);
     const hitIds = new Set(hit.map((i) => i.id));
     items = items.filter((i) => !hitIds.has(i.id));
@@ -606,8 +768,8 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     writeJsonState('long');
     writeJsonState('tomb');
     scrubCopies();
-    quoteState = null;
-    rebuildIndex();
+    liveSet = null;
+    applyNewTomb(tomb);
     return { tombstone: { ...tomb }, deleted: hit.map((i) => ({ ...i })) };
   }
 
@@ -620,7 +782,6 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     if (tombs.length === before) return false;
     logDeletion({ type: 'unforget', tombId: id });
     writeJsonState('tomb');
-    quoteState = null;
     rebuildIndex();
     return true;
   }

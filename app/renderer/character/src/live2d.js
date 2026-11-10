@@ -56,15 +56,7 @@ export class CharModel extends CubismUserModel {
     if (!this._model) throw new Error('moc3를 불러오지 못했습니다');
     if (files.physics) this.loadPhysics(files.physics, files.physics.byteLength);
     if (files.pose) this.loadPose(files.pose, files.pose.byteLength);
-    for (const m of files.motions || []) {
-      const motion = CubismMotion.create(m.buffer, m.buffer.byteLength);
-      if (!motion) { console.warn('[live2d] 모션 해석 실패', m.def.id); continue; }
-      motion.setFadeInTime(m.def.fadeIn != null ? m.def.fadeIn : 0.3);
-      motion.setFadeOutTime(m.def.fadeOut != null ? m.def.fadeOut : 0.3);
-      motion.setLoop(!!m.def.loop);
-      motion.setEffectIds([], []);
-      this.motions.set(m.def.id, { motion, def: m.def });
-    }
+    for (const m of files.motions || []) this.addMotion(m.def, m.buffer);
     const core = this._model.getModel();
     this.core = core;
     this.defaults = Float32Array.from(core.parameters.defaultValues);
@@ -98,6 +90,18 @@ export class CharModel extends CubismUserModel {
     this._model.update();
     if (this._physics && this._physics.stabilization) this._physics.stabilization(this._model);
     this.ready = true;
+  }
+
+  // motion3 하나를 더한다(같은 id면 교체). 설정 화면 미리보기에서도 쓴다
+  addMotion(def, buffer) {
+    const motion = CubismMotion.create(buffer, buffer.byteLength);
+    if (!motion) { console.warn('[live2d] 모션 해석 실패', def.id); return false; }
+    motion.setFadeInTime(def.fadeIn != null ? def.fadeIn : 0.3);
+    motion.setFadeOutTime(def.fadeOut != null ? def.fadeOut : 0.3);
+    motion.setLoop(!!def.loop);
+    motion.setEffectIds([], []);
+    this.motions.set(def.id, { motion, def });
+    return true;
   }
 
   has(id) { return this.paramIndex.has(id); }

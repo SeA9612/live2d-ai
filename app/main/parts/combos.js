@@ -4,6 +4,7 @@
 // 저장 위치: parts/조합/<이름>.json. 허용 필드만 쓰고, 읽을 때도 허용 필드만 꺼낸다.
 const fs = require('fs');
 const path = require('path');
+const { sanitizeOverrides } = require('./single');
 
 const DIR_COMBO = '조합';
 const SCHEMA = 'live2d-ai.combo/1';
@@ -22,6 +23,9 @@ function sanitize(input) {
   };
   const v = input && input.voice;
   if (v && typeof v === 'object' && (s(v.engine) || s(v.voiceId))) out.voice = { engine: s(v.engine), voiceId: s(v.voiceId) };
+  // 개별 동작·표정 배정(태그 → 개별 항목 id). 비어 있으면 넣지 않는다
+  const ov = sanitizeOverrides(input && input.overrides);
+  if (Object.keys(ov.tags).length || Object.keys(ov.expressions).length) out.overrides = ov;
   return out;
 }
 

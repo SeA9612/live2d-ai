@@ -313,19 +313,28 @@ function init(ctx) {
     }
   }
 
-  bus.on('user.text', (ev) => handleUserInput(ev.text, 'chat'));
+  bus.on('user.text', (ev) => { lastQualifiedAt = Date.now(); handleUserInput(ev.text, 'chat'); });
   // 음성에 답할지 판단 (docs/검수/1차-비교-토론.md "주변 말소리 대응 정책")
   // 이름을 불렀거나, 대화가 이어지는 중이거나, 마이크 가까이서 또렷하게 말했거나, 명령이면 답한다.
   // 그 밖의 원거리·배경 음성(TV, 다른 사람)은 무시한다. 호출어를 필수로 요구하지는 않는다.
+  // N-03 보완: '대화 중' 시간은 확실한 사용자 발화(이름 부름·근거리·채팅)로만 연장한다.
+  // '대화 중'이라 답한 원거리 소리는 시간을 늘리지 않고, 작은 소리(점수 0.3 미만)는 대화 중이어도 무시한다.
+  // 원거리 소리는 명령으로 실행하지 않는다(TV 속 "컴퓨터 잠가줘" 등 오작동 방지).
   const ENGAGED_MS = 90_000;
+  const ENGAGED_MIN_SCORE = 0.3;
+  let lastQualifiedAt = 0;
   function shouldAnswerVoice(ev) {
     if (ev.addressed) return 'addressed';
-    const last = Math.max(lastUserAt, lastReplyAt);
-    if (last && Date.now() - last < ENGAGED_MS) return 'engaged';
     if (ev.nearField === true) return 'nearField';
     if (ev.nearField === undefined) return 'nearField-unknown'; // 음성 쪽 판정이 없으면 예전처럼 답한다
-    const commands = mods().commands;
-    try { if (commands && commands.parse && commands.parse(ev.text)) return 'command'; } catch { /* 무시 */ }
+    const engaged = lastQualifiedAt && Date.now() - lastQualifiedAt < ENGAGED_MS;
+    const score = typeof ev.nearFieldScore === 'number' ? ev.nearFieldScore : 1;
+    if (engaged && score >= ENGAGED_MIN_SCORE) {
+      // 대화 중이어도 원거리 소리가 명령이면 실행하지 않는다.
+      const commands = mods().commands;
+      try { if (commands && commands.parse && commands.parse(ev.text)) return null; } catch { /* 무시 */ }
+      return 'engaged';
+    }
     return null;
   }
 
@@ -333,6 +342,7 @@ function init(ctx) {
     if (!settings.get('mic.enabled')) return; // 마이크 꺼짐: 음성 입력 무시
     if (ev.echoSuspected) return;
     const why = shouldAnswerVoice(ev);
+    if (why && why !== 'engaged') lastQualifiedAt = Date.now();
     if (!why) {
       bus.emitEvent('voice.ignored', { reason: 'ambient', nearFieldScore: ev.nearFieldScore });
       if (!inflight && !speaking) setState('idle');

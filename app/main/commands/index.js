@@ -68,7 +68,15 @@ function init(ctx, deps = {}) {
     }
     return null;
   }
-  function recentTurns() {
+  // 어려운 부탁 넘기기에 담을 최근 대화. 기억 모듈의 것을 우선 써서 "잊어줘"로 가린 내용이 새지 않게 한다.
+  async function recentTurns() {
+    const mem = mods().memory;
+    if (mem && mem.getContext) {
+      try {
+        const c = await mem.getContext({ query: '', maxChars: 4000 });
+        if (c && Array.isArray(c.recentTurns)) return c.recentTurns.slice(-12).map((r) => ({ role: r.role, text: r.text }));
+      } catch { /* 아래 임시 목록 사용 */ }
+    }
     return recent.filter((r) => now() - r.ts <= RECENT_TTL_MS * 3).slice(-12).map((r) => ({ role: r.role, text: r.text }));
   }
 
@@ -378,7 +386,7 @@ function init(ctx, deps = {}) {
       let copyErr = null;
       if (request && h.prepare) {
         try {
-          const pr = await h.prepare({ request, recentTurns: recentTurns(), target: args.target });
+          const pr = await h.prepare({ request, recentTurns: await recentTurns(), target: args.target });
           copied = !(pr && pr.ok === false);
           if (!copied) copyErr = pr && pr.message;
         } catch (err) { copyErr = err.message; }
@@ -395,7 +403,7 @@ function init(ctx, deps = {}) {
       if (!h || !h.prepare) return notReady('질문 정리·복사');
       const request = lastUserRequest();
       if (!request) return bad('정리할 질문이 아직 없어. 먼저 하고 싶은 질문을 말해 줘.');
-      const pr = await h.prepare({ request, recentTurns: recentTurns(), target: settings.get('llm.handoffTarget') });
+      const pr = await h.prepare({ request, recentTurns: await recentTurns(), target: settings.get('llm.handoffTarget') });
       if (pr && pr.ok === false) return bad(`복사하지 못했어. ${pr.message || ''}`.trim());
       return ok('[동작:nod] 질문이랑 맥락을 정리해서 클립보드에 복사했어. 원하는 곳에 붙여넣어 줘.');
     },

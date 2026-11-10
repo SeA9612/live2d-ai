@@ -24,7 +24,8 @@ export async function loadModelFiles(info, { withMotions = true } = {}) {
     if (withMotions) {
       for (const def of mm.motions) {
         if (!def.file || disabled.has(def.id)) continue;
-        try { out.motions.push({ def, buffer: await readBytes(join(ms.dir, def.file)) }); } catch (err) { console.warn('[loader] 모션 읽기 실패', def.id, err.message); }
+        // 개별 등록 모션(origin:'user')은 absFile(parts/움직임/_개별/ 안)을 쓴다
+        try { out.motions.push({ def, buffer: await readBytes(def.absFile || join(ms.dir, def.file)) }); } catch (err) { console.warn('[loader] 모션 읽기 실패', def.id, err.message); }
       }
     }
   }

@@ -67,4 +67,21 @@ function pose(canvas, p) {
   if (v && v.loco) v.loco.setPose({ pose: p, direction: 'right', speed: 120 });
 }
 
-window.L2DPreview = { show, pose };
+// 개별 동작·표정 미리보기(설정 화면). rpc parts.singleFile 결과를 그대로 받는다
+async function playSingle(canvas, f) {
+  const v = views.get(canvas);
+  if (!v || !v.model || !f || !f.ok) return false;
+  if (f.item.kind === 'expression') {
+    if (!f.expression) return false;
+    v.beh.exprDefs.set(`__preview_${f.item.id}`, { ...f.expression, name: `__preview_${f.item.id}` });
+    v.beh.setExpression(`__preview_${f.item.id}`, 1, 3);
+    return true;
+  }
+  const u8 = await window.live2dai.rpc('parts.readFile', { path: f.path });
+  const buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+  const id = `__preview_${f.item.id}`;
+  if (!v.model.addMotion({ id, fadeIn: 0.3, fadeOut: 0.3 }, buf)) return false;
+  return v.model.startMotion(id, 3);
+}
+
+window.L2DPreview = { show, pose, playSingle };

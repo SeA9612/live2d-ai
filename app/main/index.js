@@ -15,9 +15,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-// 순서가 의미 있다: 창 → 파츠 → 기억/페르소나 → LLM → 음성 → 화면 → 명령 → 대화 조율 → 자발 발화
+// 순서가 의미 있다: 창 → 알림(ui) → 파츠 → 기억/페르소나 → LLM → 음성 → 화면 → 명령 → 대화 조율 → 자발 발화
 const MODULES = [
   './window',
+  './ui', // 알림 표시: 다른 모듈의 시작 시 알림을 놓치지 않도록 일찍 초기화
   './parts',
   './memory',
   './persona',
@@ -27,7 +28,6 @@ const MODULES = [
   './commands',
   './conversation',
   './proactive',
-  './ui',
   './tray',
 ];
 

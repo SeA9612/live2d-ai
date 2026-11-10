@@ -81,7 +81,14 @@ function init(ctx) {
     }
   }
 
-  const AREA_LABEL = { memory: '기억 저장', settings: '설정 저장', parts: '캐릭터 표시', voice: '음성', llm: 'AI 연결', screen: '화면 함께 보기' };
+  // 다른 모듈이 직접 낸 알림(예: 시작할 때 음성 미설치)도 대화 기록에 남겨, 나중에 대화 창을 열어도 보이게 한다.
+  bus.on('app.notice', (ev) => {
+    if (ev.viaChat || !ev.message) return;
+    chatLog.push({ role: 'system', text: ev.message, ts: ev.ts, kind: 'notice' });
+    if (chatLog.length > 200) chatLog.shift();
+  });
+
+  const AREA_LABEL ={ memory: '기억 저장', settings: '설정 저장', parts: '캐릭터 표시', voice: '음성', llm: 'AI 연결', screen: '화면 함께 보기' };
   bus.on('app.error', (ev) => {
     const area = String(ev.area || '').replace(/^\.\//, '');
     const label = AREA_LABEL[area] || area || '프로그램';

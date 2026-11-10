@@ -45,8 +45,22 @@
       <pre id="checkDetail"></pre>
     </div>
   </div>
+  <h3>개별 동작·표정</h3>
+  <p class="desc">동작 하나(.motion3.json)나 표정 하나(.exp3.json)를 따로 등록해, 특정 동작(예: wave 손 흔들기, nod 끄덕임, listening 듣기)이나 표정(예: joy)에 배정하면 움직임 묶음의 것 대신 씁니다. 저장 위치: parts/움직임/_개별/. 지금 외형과 맞지 않는 파일은 배정할 수 없고, 걷기·앉기·기대기 같은 기본 자세(정점 변형)는 완전 호환 모션만 함께 재생됩니다.</p>
+  <div class="imp">
+    <input type="text" id="sgSrc" placeholder="파일 경로(예: D:\모션\wave2.motion3.json)">
+    <input type="text" id="sgTags" list="sgTagList" placeholder="동작 태그(예: wave) / 표정 이름(예: joy)" style="flex:none;width:200px">
+    <datalist id="sgTagList"></datalist>
+    <input type="text" id="sgId" placeholder="이름(영문·숫자, 생략 가능)" style="flex:none;width:170px">
+    <label style="flex:none"><input type="checkbox" id="sgAssign" checked> 바로 배정</label>
+    <button class="btn primary" id="sgImport">등록</button>
+  </div>
+  <div id="sgOverrides" class="desc" style="margin-top:8px"></div>
+  <div id="singles" style="margin-top:8px"></div>
+  <p id="sgMsg" class="desc"></p>
+
   <h3>조합 저장</h3>
-  <p class="desc">지금 고른 외형·움직임·표정을 이름을 붙여 저장하고 나중에 한 번에 불러옵니다. 저장 위치: parts/조합/. 성격(페르소나)과 기억은 조합에 들어가지 않고, 조합을 불러와도 바뀌지 않습니다.</p>
+  <p class="desc">지금 고른 외형·움직임·표정(개별 동작·표정 배정 포함)을 이름을 붙여 저장하고 나중에 한 번에 불러옵니다. 저장 위치: parts/조합/. 성격(페르소나)과 기억은 조합에 들어가지 않고, 조합을 불러와도 바뀌지 않습니다.</p>
   <div class="imp">
     <input type="text" id="comboName" placeholder="조합 이름(예: 평소 히요리)" maxlength="40">
     <label style="flex:none"><input type="checkbox" id="comboVoice"> 목소리(음성 엔진·목소리)도 함께</label>

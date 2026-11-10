@@ -50,7 +50,9 @@ frame.addEventListener('load', () => {
 });
 
 window.addEventListener('message', (e) => {
-  if (!e.data || e.data.type !== 'l2d-leave-ok') return;
+  if (!e.data) return;
+  if (e.data.type === 'l2d-leave-cancel') { pendingPage = null; return; } // "계속 편집"
+  if (e.data.type !== 'l2d-leave-ok') return;
   if (pendingPage && pendingPage !== currentPage) show(pendingPage);
   else window.live2dai.rpc('ui.closeSettings');
 });

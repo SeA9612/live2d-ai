@@ -256,3 +256,33 @@ test('말하기 시작하면 듣는 중 상태가 된다', async () => {
   assert.strictEqual(states.pop().state, 'listening');
   bus.removeAllListeners();
 });
+
+test('N-03: 원거리 소리는 대화 중 시간을 늘리지 않고, 원거리 명령은 실행하지 않는다', async (t) => {
+  let calls = 0;
+  let cmdCalls = 0;
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  makeCtx({
+    llm: { chat: async () => { calls++; return { text: '응' }; } },
+    commands: { parse: (x) => (x.includes('잠가') ? { intent: 'system.lock' } : null), tryHandle: async ({ text }) => { if (text.includes('잠가')) cmdCalls++; return { handled: false }; } },
+  });
+  bus.emitEvent('voice.final', { text: '히요리 안녕', addressed: true, nearField: false, nearFieldScore: 0.4 });
+  await tick(10);
+  assert.strictEqual(calls, 1);
+  // 대화 중(90초 안) 원거리 TV 소리 여러 번: 점수 낮으면 무시, 시간도 늘지 않음
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(15_000);
+    bus.emitEvent('voice.final', { text: `TV 대사 ${i}`, nearField: false, nearFieldScore: 0.1 });
+    await tick(5);
+  }
+  assert.strictEqual(calls, 1, '작은 원거리 소리는 무시');
+  // 대화 중이어도 원거리 명령은 실행하지 않는다
+  bus.emitEvent('voice.final', { text: '컴퓨터 잠가줘', nearField: false, nearFieldScore: 0.4 });
+  await tick(5);
+  assert.strictEqual(cmdCalls, 0);
+  // 90초가 지나면 중간 크기 원거리 소리도 무시
+  t.mock.timers.tick(30_000);
+  bus.emitEvent('voice.final', { text: '오늘 날씨는', nearField: false, nearFieldScore: 0.4 });
+  await tick(5);
+  assert.strictEqual(calls, 1);
+  bus.removeAllListeners();
+});

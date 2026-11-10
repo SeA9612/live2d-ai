@@ -65,7 +65,12 @@
   });
   $('cApply').addEventListener('click', async () => { if (await apply()) closeNow(); });
   $('cDiscard').addEventListener('click', () => { ta.value = applied; closeNow(); });
-  $('cKeep').addEventListener('click', () => { modal.classList.remove('show'); ta.focus(); });
+  // 계속 편집: 바깥 틀이 기억해 둔 이동(다른 화면 열기)을 취소한다.
+  $('cKeep').addEventListener('click', () => {
+    modal.classList.remove('show');
+    ta.focus();
+    if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'l2d-leave-cancel' }, '*');
+  });
 
   load().catch((err) => { status.textContent = `불러오기 실패: ${err.message}`; });
 })();

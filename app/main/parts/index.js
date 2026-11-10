@@ -2,6 +2,7 @@
 // 파츠(외형·움직임·표정) 등록·검증·선택. 렌더러에 parts.load로 알린다.
 // rpc: parts.list / parts.import / parts.select / parts.check / parts.readFile / parts.loadInfo / parts.saveTuning / parts.openSettings / cursor.pos
 //      parts.comboList / parts.comboSave / parts.comboApply / parts.comboDelete (조합 저장, 페르소나 제외)
+//      parts.singleList / parts.singleImport / parts.singleAssign / parts.singleRemove / parts.singleFile (개별 동작·표정)
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -9,6 +10,7 @@ const M = require('./manifest');
 const imp = require('./importer');
 const { loadCore } = require('./core-node');
 const { createComboStore } = require('./combos');
+const SG = require('./single');
 
 const DEFAULT_APPEARANCE = 'hiyori_pro';
 const DEFAULT_MOTIONSET = 'hiyori_pro_basic';
@@ -164,9 +166,15 @@ function init(ctx) {
     const ex = resolveExpressions(appId, motionId);
     expressions = ex.data;
     lastCheck = check(appId, mv && mv.ok ? motionId : null);
+    // 개별 동작·표정 배정을 덮어 합친다(배정한 태그는 묶음의 모션 대신 개별 모션)
+    const ov = currentOverrides();
+    const mo = SG.mergeMotionOverrides(motionSet, ov, singles, a.man);
+    const eo = SG.mergeExpressionOverrides(expressions, ov, singles);
+    const userOverrides = { motions: mo.applied, skipped: mo.skipped, expressions: eo.applied };
     return {
       appearance: { id: appId, dir, baseUrl: pathToFileURL(dir + path.sep).href, manifest: a.man },
-      motionSet, expressions, expressionsId: ex.id, compat: lastCheck,
+      motionSet: mo.motionSet, expressions: eo.expressions, expressionsId: ex.id, compat: lastCheck, userOverrides,
+      overridesKey: JSON.stringify([mo.applied, eo.applied, singles.list().map((x) => [x.id, x.importedAt])]),
     };
   }
 
@@ -180,7 +188,7 @@ function init(ctx) {
       return { id, name: v.man ? v.man.name : id, ok: v.ok, errors: v.errors, capabilities: v.man ? v.man.capabilities : [],
         dir: dirOf(imp.DIR_APPEARANCE, id), texture: t ? path.join(dirOf(imp.DIR_APPEARANCE, id), t) : null };
     });
-    const motionSets = listDir(imp.DIR_MOTION).map((id) => {
+    const motionSets = listDir(imp.DIR_MOTION).filter((id) => id !== SG.DIR_SINGLE).map((id) => {
       const v = validateMotion(id);
       return { id, name: v.ms ? v.ms.name : id, ok: v.ok, errors: v.errors, motions: v.ms ? v.ms.motions.length : 0, targetAppearance: v.ms ? v.ms.targetAppearance : [] };
     });
@@ -241,13 +249,83 @@ function init(ctx) {
     return { ok: true, changed: true };
   }
 
+  // ───── 개별 동작·표정(카테고리 2 "각 동작 독립 등록·교체") ─────
+  const singles = SG.createSingleStore({ partsDir });
+  function currentOverrides() { return SG.sanitizeOverrides(readConfig().overrides); }
+  function setOverrides(o) {
+    const clean = SG.sanitizeOverrides(o);
+    const empty = !Object.keys(clean.tags).length && !Object.keys(clean.expressions).length;
+    writeConfig({ overrides: empty ? undefined : clean });
+    if (isReady) emitLoad();
+  }
+  function selectedAppearanceMan() {
+    const id = settings.get('parts.appearance');
+    const v = id ? validateAppearance(id) : null;
+    return v && v.ok ? v.man : null;
+  }
+  function singleList() {
+    const man = selectedAppearanceMan();
+    const ov = currentOverrides();
+    return {
+      items: singles.list().map((x) => ({ ...x, compat: SG.compatOf(x, man) })),
+      overrides: ov, knownTags: SG.KNOWN_TAGS, proceduralTags: SG.PROCEDURAL_TAGS, expressionNames: SG.EXPRESSION_NAMES,
+    };
+  }
+  // 배정: {tag, id|null} 또는 {expression, id|null}. 호환 안 되는 것은 거절, 절차적 자세는 완전 호환만.
+  function singleAssign(args = {}) {
+    const ov = currentOverrides();
+    const isExpr = args.expression != null;
+    const key = String(isExpr ? args.expression : args.tag || '').trim();
+    if (!key) return { ok: false, message: '태그나 표정 이름이 필요해요' };
+    const bucket = isExpr ? ov.expressions : ov.tags;
+    if (!args.id) { delete bucket[key]; setOverrides(ov); return { ok: true, removed: true }; }
+    const item = singles.get(String(args.id));
+    if (!item) return { ok: false, message: '그런 개별 항목이 없어요' };
+    if (item.kind !== (isExpr ? 'expression' : 'motion')) return { ok: false, message: isExpr ? '표정 파일(.exp3.json)만 표정에 배정할 수 있어요' : '동작 파일(.motion3.json)만 동작에 배정할 수 있어요' };
+    const c = SG.compatOf(item, selectedAppearanceMan());
+    if (c.level === 'incompatible') return { ok: false, message: `지금 외형과 맞지 않아요(${c.reason})`, compat: c };
+    if (!isExpr && SG.PROCEDURAL_TAGS.includes(key) && c.level !== 'full') return { ok: false, message: '걷기·앉기·기대기 같은 기본 자세는 완전 호환 모션만 바꿀 수 있어요', compat: c };
+    bucket[key] = item.id;
+    setOverrides(ov);
+    return { ok: true, compat: c };
+  }
+  ipc.handle('parts.singleList', () => singleList());
+  ipc.handle('parts.singleImport', (args = {}) => {
+    const r = singles.importFile({ srcFile: String(args.srcFile || ''), id: args.id, name: args.name, tags: args.tags, exprName: args.exprName });
+    if (!r.ok) return r;
+    r.compat = SG.compatOf(r.item, selectedAppearanceMan());
+    // 바로 배정(선택): 태그 첫 번째 또는 표정 이름
+    if (args.assign) {
+      const a = r.item.kind === 'motion' ? singleAssign({ tag: r.item.tags[0], id: r.id }) : singleAssign({ expression: r.item.exprName, id: r.id });
+      r.assigned = a.ok;
+      if (!a.ok) r.assignMessage = a.message;
+    } else if (r.replaced && isReady) emitLoad(); // 교체한 파일을 쓰는 중이면 다시 불러온다
+    return r;
+  });
+  ipc.handle('parts.singleAssign', (args) => singleAssign(args));
+  ipc.handle('parts.singleRemove', (args = {}) => {
+    const id = String(args.id || '');
+    const r = singles.remove(id);
+    if (!r.ok) return r;
+    const ov = currentOverrides();
+    for (const b of [ov.tags, ov.expressions]) for (const [k, v] of Object.entries(b)) if (v === id) delete b[k];
+    setOverrides(ov);
+    return r;
+  });
+  // 미리보기용: 파일 경로(parts 폴더 안)와 표정이면 변환한 항목
+  ipc.handle('parts.singleFile', (args = {}) => {
+    const item = singles.get(String(args.id || ''));
+    if (!item) return { ok: false, message: '그런 개별 항목이 없어요' };
+    return { ok: true, item, path: singles.fileOf(item), expression: item.kind === 'expression' ? singles.readExpression(item) : null };
+  });
+
   // ───── 조합 저장(외형·움직임·표정 + 선택: 음성 엔진·목소리) ─────
   // 페르소나·기억은 조합에 넣지도, 조합을 적용할 때 바꾸지도 않는다(지시서 카테고리 12).
   const combos = createComboStore({ partsDir });
 
   function saveCombo(args = {}) {
     const sel = currentSelection();
-    const data = { appearance: sel.appearance, motionSet: sel.motionSet, expressions: sel.expressions };
+    const data = { appearance: sel.appearance, motionSet: sel.motionSet, expressions: sel.expressions, overrides: currentOverrides() };
     if (args.includeVoice) data.voice = { engine: settings.get('voice.engine') || '', voiceId: settings.get('voice.voiceId') || '' };
     try { return combos.save(args.name, data); } catch (err) { return { ok: false, message: `저장 실패: ${err.message}` }; }
   }
@@ -260,13 +338,19 @@ function init(ctx) {
     if (c.appearance && !validateAppearance(c.appearance).ok) missing.push(`외형 ${c.appearance}`);
     if (c.motionSet && !validateMotion(c.motionSet).ok) missing.push(`움직임 ${c.motionSet}`);
     if (c.expressions && !fs.existsSync(exprFile(c.expressions))) missing.push(`표정 ${c.expressions}`);
+    const ovc = SG.sanitizeOverrides(c.overrides);
+    for (const id of new Set([...Object.values(ovc.tags), ...Object.values(ovc.expressions)])) if (!singles.get(id)) missing.push(`개별 ${id}`);
     if (missing.length) return { ok: false, message: `이 조합의 파츠가 없어요: ${missing.join(', ')}` };
     const voiceApplied = !!(c.voice && args.withVoice !== false);
     // 표정을 먼저 바꿔 두면 이어지는 설정 변경 알림의 parts.load에 새 표정이 담긴다
     const ex = selectExpressions(c.expressions);
+    const ovBefore = JSON.stringify(currentOverrides());
+    const ovEmpty = !Object.keys(ovc.tags).length && !Object.keys(ovc.expressions).length;
+    writeConfig({ overrides: ovEmpty ? undefined : ovc });
+    const ovChanged = ovBefore !== JSON.stringify(currentOverrides());
     const changedA = settings.set('parts.appearance', c.appearance || '');
     const changedM = settings.set('parts.motionSet', c.motionSet || '');
-    if (ex.changed && !changedA && !changedM && isReady) emitLoad(); // 표정만 바뀐 경우
+    if ((ex.changed || ovChanged) && !changedA && !changedM && isReady) emitLoad(); // 표정·개별 배정만 바뀐 경우
     if (voiceApplied) {
       if (c.voice.engine) settings.set('voice.engine', c.voice.engine);
       settings.set('voice.voiceId', c.voice.voiceId || '');
@@ -348,7 +432,8 @@ function init(ctx) {
   bus.on('parts.capabilities', (ev) => { if (ev.windowRole === 'character') lastCheck = { ...(lastCheck || {}), renderer: ev }; });
 
   return { ready, list: () => listDir(imp.DIR_APPEARANCE), check, loadInfo, sourceDir, emitLoad,
-    combos: { list: combos.list, save: saveCombo, apply: applyCombo, remove: combos.remove }, cubism: cubismStatus };
+    combos: { list: combos.list, save: saveCombo, apply: applyCombo, remove: combos.remove }, cubism: cubismStatus,
+    singles: { list: singleList, assign: singleAssign, store: singles } };
 }
 
 const CUBISM_MISSING_MESSAGE = '캐릭터 표시 파일(Cubism SDK)이 없어요. setup.ps1을 실행해 주세요. 그동안 채팅과 음성은 그대로 쓸 수 있어요.';
