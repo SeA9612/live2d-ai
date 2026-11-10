@@ -308,3 +308,19 @@ test('M-02: 말한 직후·재생 중 표시만으로는 원거리 소리를 부
   assert.strictEqual(cmdCalls, 1, '이름을 부른 명령은 실행');
   bus.removeAllListeners();
 });
+
+test('G2: 화면을 가리키는 질문에만 화면을 붙인다', async () => {
+  let sent = [];
+  const ctx = makeCtx({
+    screen: { isActive: () => true, captureForQuestion: async () => [{ mime: 'image/jpeg', base64: 'A' }], getContextText: () => '' },
+    llm: { chat: async ({ images }) => { sent.push(Boolean(images)); return { text: '응' }; } },
+  });
+  const yes = ['지금 저거 봤어?', '방금 뭐였지?', '화면 봐봐', '이거 뭐야?', '저거 어때?', '이거 보여?'];
+  const no = ['그거 맛있겠다', '보이스피싱 조심해', '이거 좋아', '방송 재밌다'];
+  for (const t of yes) await ctx.modules.conversation.handleUserInput(t, 'chat');
+  assert.deepStrictEqual(sent, yes.map(() => true));
+  sent = [];
+  for (const t of no) await ctx.modules.conversation.handleUserInput(t, 'chat');
+  assert.deepStrictEqual(sent, no.map(() => false));
+  bus.removeAllListeners();
+});

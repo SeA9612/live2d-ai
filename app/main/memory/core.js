@@ -25,17 +25,40 @@ const GENERIC = new Set([
   '우리', '나의', '저의', '내가', '제가', '이야기', '사는', '살아', '있어', '있는', '했어', '하는', '이야', '이에요', '입니다',
 ]);
 // 잊어줘에서 정보 종류를 가리키는 말 → 기억 원문에 대신 쓰이는 말(지울 장기 기억 고르기에만 사용)
-const TERM_ALIASES = {
-  주소: ['집', '사는곳', '사는데', '동네', '살아'],
-  집주소: ['집', '사는곳', '동네'],
-  전화번호: ['번호', '전화', '폰', '연락처', '휴대폰'],
-  번호: ['전화', '폰', '연락처'],
-  연락처: ['번호', '전화', '폰', '이메일', '메일'],
-  이메일: ['메일'],
-  메일: ['이메일'],
-  생일: ['태어난', '생년월일'],
-  나이: ['살이야', '살이에요', '년생'],
-};
+// 정보 종류 말 → 그 종류의 "값 모양". 기억 원문에 query 낱말이 없어도 값 모양이 있으면 **간접 후보**가 된다
+// (P-01). 간접 후보는 바로 지우지 않고 확인을 받는다. "집"·"폰"·"메일" 같은 넓은 말만으로는 후보가 되지 않는다.
+// 3글자 이상 지명 꼴(망원동·마포구·서울시·월드컵로). 2글자("오면"·"진동")는 동사·일반 낱말과 겹쳐 보지 않는다.
+const ADDRESS_END = /^[가-힣]{2,8}(특별시|광역시|시|도|군|구|동|읍|면|리|로|길)$/;
+const ADDRESS_NOT = new Set(['친구', '가구', '야구', '농구', '배구', '연구', '도구', '요구', '입구', '출구', '운동', '행동', '활동', '자동', '감동',
+  '정도', '제도', '태도', '속도', '온도', '지도', '포도', '의도', '조리', '요리', '거리', '자리', '머리', '소리', '우리', '그리', '이리',
+  '도로', '경로', '진로', '하루', '여기로', '거기로', '저기로', '이리로', '마음대로', '그대로', '때때로', '스스로', '서로', '새로', '바로', '별로', '실로']);
+const HOME_WORDS = new Set(['집', '사는곳', '사는데', '동네', '살아', '거주', '자택', '주소']);
+function hasAddress(str) {
+  const words = text.normalize(str).split(' ').filter(Boolean);
+  const isAddr = (w) => [...text.koreanStems(w)].some((s) => ADDRESS_END.test(s) && s.length >= 3 && !ADDRESS_NOT.has(s));
+  for (let i = 0; i < words.length; i++) {
+    if (!isAddr(words[i])) continue;
+    const next = words[i + 1] || '';
+    if (isAddr(next) || /^\d/.test(next)) return true; // "마포구 망원동", "월드컵로 123"
+    if (words.some((w) => [...text.koreanStems(w)].some((s) => HOME_WORDS.has(s)))) return true; // "우리 집은 망원동이야"
+  }
+  return false;
+}
+const PHONE_RE = /(^|[^\d])(0\d{1,2}|\+?82\s?\d{1,2})[-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/;
+const EMAIL_RE = /[\w.+-]+@[\w-]+(\.[\w-]+)+/;
+const DATE_RE = /\d{1,2}\s*월\s*\d{1,2}\s*일|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}|(^|[^\d])\d{1,2}\s*[./]\s*\d{1,2}([^\d]|$)/;
+const AGE_RE = /\d{1,3}\s*(살|세)|\d{2,4}\s*년생/;
+const INFO_TYPES = [
+  { keys: ['주소', '집주소', '사는곳'], test: hasAddress },
+  { keys: ['전화번호', '번호', '전화', '휴대폰번호', '핸드폰번호', '폰번호', '전번'], test: (s) => PHONE_RE.test(s) },
+  { keys: ['연락처'], test: (s) => PHONE_RE.test(s) || EMAIL_RE.test(s) },
+  { keys: ['이메일', '메일', '메일주소', '이메일주소'], test: (s) => EMAIL_RE.test(s) },
+  { keys: ['생일', '생년월일'], test: (s) => DATE_RE.test(s) },
+  { keys: ['나이'], test: (s) => AGE_RE.test(s) },
+];
+const INFO_BY_KEY = new Map();
+for (const t of INFO_TYPES) for (const k of t.keys) INFO_BY_KEY.set(k, t);
+const FORGET_AUTO_MAX = 2; // 이보다 많이 걸리면 확인을 받는다
 // 값으로 보지 않는 기능어(서술·연결 낱말 등)
 const STOP_VALUE = new Set(['내', '나', '제', '저', '너', '그', '이', '저것', '그것', '이것', '그거', '이거', '것', '거', '좀', '꼭', '다', '진짜', '정말', '아주', '너무', '제일', '가장', '그리고', '근데', '있어', '없어', '했어', '해', '하는', '좋아', '좋아해', '싫어해']);
 const BACKUP_KEEP = 7;
@@ -290,8 +313,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     for (const [id, t] of logTombs) if (!have.has(id)) tombs.push(t);
     tombs = tombs.filter((t) => !unforgot.has(t.id));
     items = items.filter((i) => !deletedIds.has(i.id));
-    // 잊기 전에 만든 장기 기억이 복구본에 남아 있으면 제거(잊기 시점 이후 새로 기억한 것은 유지)
-    items = items.filter((i) => !isForgottenText(i.text, i.createdAt));
+    // 장기 기억은 실제로 지운 id만 뺀다(P-01: 글자 규칙으로 남긴 항목까지 지우지 않음).
     return { long: items.length !== nItems, tomb: tombs.map((t) => t.id).join(',') !== tombKey };
   }
 
@@ -306,7 +328,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     if (problem) return;
     const deletedIds = new Set();
     for (const e of delLog) for (const id of e.itemIds || []) deletedIds.add(id);
-    const keep = (arr) => arr.filter((i) => i && !deletedIds.has(i.id) && !isForgottenText(i.text, i.createdAt));
+    const keep = (arr) => arr.filter((i) => i && !deletedIds.has(i.id)); // 실제로 지운 항목만 정리(P-01)
     const targets = [abs(`${LONG_FILE}.bak`), ...backupDays().map((d) => abs(path.join(DIRS.backup, d, BACKUP_FILES.long)))];
     for (const f of targets) {
       try {
@@ -392,7 +414,6 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     if (a.terms.length && a.terms.every((x) => c.includes(x))) return true;
     return a.phrases.some((p) => c.includes(p));
   }
-  function tombMatches(t, str) { return tombMatchesC(t, text.compact(str)); }
 
   // ts가 잊은 시점 이전인 내용만 가린다(①②). 장기 기억·외부 확인용.
   function isForgottenText(str, ts) {
@@ -765,20 +786,63 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   }
 
   // ---------- 잊어줘 ----------
-  function forget(query) {
+  // ---------- 잊을 장기 기억 고르기 (P-01) ----------
+  // 직접 일치: query 핵심어마다 기억 원문의 어떤 낱말 어간과 **정확히 같음**(조사·어미만 다름).
+  // 간접 일치: 직접은 아니지만 ⓐ 핵심어가 정보 종류 말(주소·전화번호·이메일·생일·나이 등)이고 원문에 그 종류의
+  //   값 모양(주소 꼴·전화번호·이메일·날짜·나이)이 있거나, ⓑ 2글자 이상 핵심어가 더 긴 낱말 안에 들어 있음.
+  //   글자 일부만 같은 경우("집"↔"집중", "폰"↔"아이폰")는 어느 쪽도 아니다.
+  // 간접 일치가 하나라도 있거나 후보가 FORGET_AUTO_MAX(2)개를 넘으면 바로 지우지 않고 확인을 요구한다.
+  function forgetTerms(q) {
+    let terms = text.keyTerms(q);
+    if (!terms.length) {
+      // "나이 잊어줘"처럼 조사 떼기로 사라지는 정보 종류 말은 그대로 쓴다
+      terms = text.normalize(q).split(' ').filter((w) => INFO_BY_KEY.has(w));
+    }
+    return terms;
+  }
+
+  function matchItem(item, terms) {
+    const stems = new Set();
+    for (const w of text.normalize(item.text).split(' ')) if (w) for (const s of text.koreanStems(w)) stems.add(s);
+    let indirect = false;
+    for (const x of terms) {
+      const k = text.compact(x);
+      if (stems.has(k)) continue;
+      const type = INFO_BY_KEY.get(k);
+      if (type && type.test(item.text)) { indirect = true; continue; }
+      if (k.length >= 2 && [...stems].some((s) => s.length > k.length && s.includes(k))) { indirect = true; continue; }
+      return null;
+    }
+    return indirect ? 'indirect' : 'direct';
+  }
+
+  // 지우지 않고 후보만 본다. { query, terms, candidates:[{...item, match:'direct'|'indirect'}], needConfirm }
+  function previewForget(query) {
     const q = String(query || '').trim();
     if (!q) throw new Error('무엇을 잊을지 알려주세요');
-    const terms = text.keyTerms(q);
+    const terms = forgetTerms(q);
     if (!terms.length) throw new Error('잊을 내용을 알아들을 수 없습니다');
-    // 지울 장기 기억 고르기: query 핵심어가 모두 들어 있는 항목. 핵심어가 "주소"·"전화번호"처럼 정보 종류를
-    // 가리키면 기억 원문에 흔히 쓰이는 다른 말("우리 집은 …", "폰 번호는 …")도 같은 뜻으로 본다.
-    const hit = items.filter((i) => {
-      const c = text.compact(i.text);
-      return terms.every((x) => {
-        const k = text.compact(x);
-        return c.includes(k) || (TERM_ALIASES[k] || []).some((a) => c.includes(a));
-      });
-    });
+    const candidates = [];
+    for (const i of items) {
+      const m = matchItem(i, terms);
+      if (m) candidates.push({ ...i, match: m });
+    }
+    const needConfirm = candidates.some((c) => c.match === 'indirect') || candidates.length > FORGET_AUTO_MAX;
+    return { query: q, terms, candidates, needConfirm };
+  }
+
+  // forget(query) — 직접 일치 2개 이하면 바로 잊는다. 아니면 지우지 않고
+  //   { needConfirm:true, query, candidates, tombstone:null, deleted:[] }를 돌려준다.
+  // forget(query, { confirm:true }) — 후보 전부를 잊는다. { confirm:true, ids:[…] } — 후보 중 고른 것만 잊는다.
+  function forget(query, { confirm = false, ids = null } = {}) {
+    const pv = previewForget(query);
+    if (pv.needConfirm && confirm !== true) {
+      return { needConfirm: true, query: pv.query, candidates: pv.candidates, tombstone: null, deleted: [] };
+    }
+    const pick = Array.isArray(ids) ? new Set(ids) : null;
+    const q = pv.query;
+    const terms = pv.terms;
+    const hit = items.filter((i) => pv.candidates.some((c) => c.id === i.id) && (!pick || pick.has(i.id)));
     // 지운 장기 기억의 구체적 값(날짜·번호 등)도 원문에서 가린다. 원문 전체는 남기지 않는다.
     const phrases = [];
     for (const i of hit) for (const p of text.numberPhrases(i.text)) if (!phrases.includes(p)) phrases.push(p);
@@ -855,8 +919,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     };
     const longTerm = [];
     for (const i of items) {
-      // 잊은 뒤 새로 저장한 항목만 남는다(잊을 때 이미 삭제됨). 안전을 위해 한 번 더 거른다.
-      if (isForgottenText(i.text, i.createdAt)) continue;
+      // 잊을 때 고른 항목은 이미 삭제됨. 확인에서 남기기로 한 항목은 그대로 쓴다.
       if (!take(i.text)) break;
       longTerm.push({ id: i.id, text: i.text, createdAt: i.createdAt });
     }
@@ -979,6 +1042,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     updateLongTerm,
     deleteLongTerm,
     forget,
+    previewForget,
     listForgotten,
     unforget,
     deleteRecordFiles,

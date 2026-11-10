@@ -93,7 +93,13 @@ for (const [item, query, talks, value] of [
       mem.saveTurn({ role: 'assistant', text: `${x.split(' ')[0]} 얘기 재밌다` });
     }
     mem.saveTurn({ role: 'user', text: '점심은 김밥 먹었어' });
-    const r = mem.forget(query);
+    let r = mem.forget(query);
+    if (r.needConfirm) {
+      // 간접 일치("주소"↔주소 꼴 값)는 확인 후에만 지운다(P-01)
+      assert.equal(r.candidates.length, 1);
+      assert.equal(mem.listLongTerm().length, 1, '확인 전에는 지우지 않음');
+      r = mem.forget(query, { confirm: true });
+    }
     assert.equal(r.deleted.length, 1);
     const re = new RegExp(value);
     for (const m of [mem, restart()]) {

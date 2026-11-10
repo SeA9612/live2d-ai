@@ -4,8 +4,9 @@
 const { parseReply, toSpeech, TAG_GUIDE } = require('./reply');
 
 const LLM_TIMEOUT_MS = 60_000;
-// "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문
-const SCREEN_QUESTION = /(저거|이거|그거|방금|화면|봤어|봤니|봐\s*봐|보여|보이|뭐였)/;
+// "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문.
+// 화면을 가리키는 표현일 때만 화면을 붙인다(G2: "그거 맛있겠다", "보이스피싱" 같은 문장은 제외).
+const SCREEN_QUESTION = /(화면|봤어|봤니|봤지|봤냐|봐\s*봐|보여\?|보여\s*줘|보이(니|지|냐|나|\?)|뭐였|방금\s*(뭐|그|저|이|거)|(저|이|그)거\s*(뭐|봐|봤|보여|보이|어때))/;
 const DONE_HOLD_MS = 1_500;
 
 function init(ctx) {

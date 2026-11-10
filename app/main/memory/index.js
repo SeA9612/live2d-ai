@@ -32,8 +32,9 @@ function init(ctx) {
   });
   bus.on('memory.forget', (ev) => {
     try {
-      const r = mem.forget(ev.query);
-      bus.emitEvent('memory.notice', { kind: 'forgotten', ...r, turnId: ev.turnId });
+      const r = mem.forget(ev.query, { confirm: ev.confirm === true, ids: ev.ids || null });
+      // 확인이 필요하면 지우지 않고 후보만 알린다(P-01). 확인 후 { query, confirm:true, ids? }로 다시 보낸다.
+      bus.emitEvent('memory.notice', { kind: r.needConfirm ? 'confirmForget' : 'forgotten', ...r, turnId: ev.turnId });
     } catch (err) {
       bus.emitEvent('memory.notice', { kind: 'error', message: err.message, turnId: ev.turnId });
     }
@@ -50,6 +51,8 @@ function init(ctx) {
     ipc.handle('memory.update', ({ id, text }) => mem.updateLongTerm(id, text));
     ipc.handle('memory.delete', ({ id }) => mem.deleteLongTerm(id));
     ipc.handle('memory.forgotten', () => mem.listForgotten());
+    ipc.handle('memory.previewForget', ({ query }) => mem.previewForget(query));
+    ipc.handle('memory.forget', ({ query, confirm, ids }) => mem.forget(query, { confirm: confirm === true, ids: ids || null }));
     ipc.handle('memory.unforget', ({ id }) => mem.unforget(id));
     ipc.handle('memory.recordDates', () => mem.recordDates());
     ipc.handle('memory.deleteRecords', (args) => mem.deleteRecordFiles(args));

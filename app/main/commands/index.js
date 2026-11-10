@@ -431,14 +431,26 @@ function init(ctx, deps = {}) {
       if (!query) return bad('뭘 잊을지 같이 말해 줘. 예: "내 전화번호는 잊어줘"');
       let r;
       try { r = await mem.forget(query); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
-      const deleted = (r && r.deleted) || [];
-      if (deleted.length) {
-        const list = deleted.slice(0, 3).map((d) => `"${d.text}"`).join(', ');
-        return { ...ok(`[동작:nod] 잊었어: ${list}${deleted.length > 3 ? ` 외 ${deleted.length - 3}개` : ''}. 앞으로 "${query}" 관련 지난 대화도 쓰지 않을게.`), noSave: true };
+      // 간접 일치이거나 후보가 많으면 기억 모듈이 지우지 않고 확인을 요청한다(P-01: 관계없는 기억 삭제 방지).
+      if (r && r.needConfirm && Array.isArray(r.candidates) && r.candidates.length) {
+        setPending('forgetConfirm', { query, candidates: r.candidates.slice(0, 9) });
+        const list = r.candidates.slice(0, 9).map((it, i) => `${i + 1}) "${it.text}"`).join(' ');
+        return { ...ok(`[동작:tilt] 이걸 잊으면 될까? ${list} — "전부", 번호(예: 1번), "취소" 중에 말해 줘.`), noSave: true };
       }
-      return { ...ok(`[동작:nod] 따로 기억해 둔 건 없었어. 대신 "${query}" 관련 지난 대화는 앞으로 쓰지 않을게.`), noSave: true };
+      return forgetReply(r, query);
     },
+
   };
+
+  // 잊어줘 결과 안내. 잊은 내용을 담으므로 기억에 저장하지 않는다(noSave).
+  function forgetReply(r, query) {
+    const deleted = (r && r.deleted) || [];
+    if (deleted.length) {
+      const list = deleted.slice(0, 3).map((d) => `"${d.text}"`).join(', ');
+      return { ...ok(`[동작:nod] 잊었어: ${list}${deleted.length > 3 ? ` 외 ${deleted.length - 3}개` : ''}. 앞으로 "${query}" 관련 지난 대화도 쓰지 않을게.`), noSave: true };
+    }
+    return { ...ok(`[동작:nod] 따로 기억해 둔 건 없었어. 대신 "${query}" 관련 지난 대화는 앞으로 쓰지 않을게.`), noSave: true };
+  }
 
   function openPage(page, msg, feature) {
     if (!bus.listenerCount || bus.listenerCount('ui.openSettings') === 0) return notReady(feature);
@@ -543,6 +555,22 @@ function init(ctx, deps = {}) {
     const p = pending;
     pending = null;
     const c = n.compactAll;
+    if (p.kind === 'forgetConfirm') {
+      const mem = mods().memory;
+      if (!mem || !mem.forget) return notReady('기억 지우기');
+      const { query, candidates } = p.data;
+      if (NO_RE.test(c) || CANCEL_RE.test(c)) return { ...ok('[동작:nod] 알았어, 아무것도 지우지 않을게.'), noSave: true };
+      let ids = null;
+      if (YES_RE.test(c) || /^(?:전부|다|모두|전체)(?:다)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = candidates.map((it) => it.id);
+      else {
+        const nums = [...c.matchAll(/(\d)(?:번)?/g)].map((m) => Number(m[1])).filter((k) => k >= 1 && k <= candidates.length);
+        if (nums.length && /^[\d번,와과이랑하고및그리고]+(?:만)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = [...new Set(nums)].map((k) => candidates[k - 1].id);
+      }
+      if (!ids) { setPending('forgetConfirm', p.data); return { ...ok('[동작:tilt] "전부", 번호(예: 1번), "취소" 중에 말해 줘.'), noSave: true }; }
+      let r;
+      try { r = await mem.forget(query, { confirm: true, ids }); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
+      return forgetReply(r, query);
+    }
     if (p.kind === 'lockConfirm') {
       if (YES_RE.test(c) || (parsed && parsed.intent === 'system.lock')) return EXEC['system.lock']();
       if (NO_RE.test(c)) return ok('[동작:nod] 알았어, 안 잠글게.');
