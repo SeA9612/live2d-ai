@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>대화</title>
+<link rel="stylesheet" href="../settings/common.css">
+<style>
+  body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+  header .state { margin-left: auto; color: var(--muted); }
+  #log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 82%; padding: 8px 11px; border-radius: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .user { align-self: flex-end; background: var(--accent); color: #fff; }
+  .assistant { align-self: flex-start; background: var(--panel); }
+  .system { align-self: center; color: var(--muted); font-size: 12px; background: transparent; }
+  .voice::before { content: "🎤 "; }
+  form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+  form input { flex: 1; }
+  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer; background: var(--bg); color: var(--fg); font-size: 12px; }
+  .pill.off { color: var(--danger); border-color: var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <button class="pill" id="mic" title="마이크 켜기/끄기">마이크</button>
+  <button class="pill" id="out" title="음성 출력 켜기/끄기">음성</button>
+  <button class="pill" id="focus" title="집중 모드">집중 모드</button>
+  <span class="state" id="state">대기</span>
+</header>
+<div id="log" aria-live="polite"></div>
+<form id="f"><input id="t" type="text" placeholder="메시지를 입력하세요" autocomplete="off" autofocus><button class="btn primary">보내기</button></form>
+<script src="chat.js"></script>
+</body>
+</html>

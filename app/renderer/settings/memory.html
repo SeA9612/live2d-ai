@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>기억</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --muted:#666; --line:#ddd; --accent:#3a6df0; --danger:#c62828; --card:#fff; --warnbg:#fff4e0; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --fg:#e8e8e8; --muted:#a0a0a0; --line:#3a3b3f; --accent:#6f95ff; --danger:#ef5350; --card:#2a2b2f; --warnbg:#3a2f1c; } }
+  body { margin:0; padding:20px; font:14px/1.6 "Malgun Gothic", sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:18px; margin:0 0 12px; }
+  h2 { font-size:15px; margin:22px 0 4px; }
+  p.help { color:var(--muted); margin:0 0 8px; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
+  li .t { flex:1; word-break:break-all; }
+  li .d { color:var(--muted); font-size:12px; white-space:nowrap; }
+  li input { flex:1; font:inherit; padding:4px 6px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:4px; }
+  .empty { color:var(--muted); padding:6px 0; }
+  button { font:inherit; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  select, input[type=text] { font:inherit; padding:4px 6px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:4px; }
+  #loc { flex:1; min-width:240px; }
+  .problem { background:var(--warnbg); padding:8px 10px; border-radius:6px; margin-bottom:10px; display:none; }
+  .problem.show { display:block; }
+  .danger-zone { border:1px solid var(--danger); border-radius:8px; padding:10px 12px; margin-top:22px; }
+  .danger-zone h2 { color:var(--danger); margin-top:0; }
+  #msg { color:var(--muted); margin-top:8px; min-height:1.6em; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:center; justify-content:center; }
+  .modal.show { display:flex; }
+  .modal .box { background:var(--card); padding:18px; border-radius:8px; max-width:380px; }
+</style>
+</head>
+<body>
+  <h1>기억</h1>
+  <div class="problem" id="problem"></div>
+
+  <h2>장기 기억</h2>
+  <p class="help">"기억해줘"라고 부탁한 것만 여기에 저장됩니다. 고치거나 지울 수 있습니다.</p>
+  <ul id="items"></ul>
+
+  <h2>잊은 항목</h2>
+  <p class="help">"잊어줘"로 대화에서 제외한 내용입니다. 원래 대화 파일은 남아 있지만 대화에 쓰이지 않습니다. 되돌리면 대화 기록·요약이 다시 쓰입니다(지운 장기 기억은 돌아오지 않음).</p>
+  <ul id="forgotten"></ul>
+
+  <h2>저장 위치</h2>
+  <div class="row">
+    <input type="text" id="loc" aria-label="기억 저장 위치">
+    <button id="pick">찾아보기…</button>
+    <button id="move" class="primary">이 위치로 옮기기</button>
+  </div>
+  <p class="help">옮기면 기존 파일을 새 위치로 복사합니다. 원래 폴더는 지우지 않습니다.</p>
+
+  <div class="danger-zone">
+    <h2>대화 기록 파일 삭제</h2>
+    <p class="help">"잊어줘"와 다릅니다. 선택한 날짜의 대화 원문 파일과 그 날짜의 요약 파일을 컴퓨터에서 실제로 지웁니다. 되돌릴 수 없습니다. 장기 기억은 지워지지 않습니다.</p>
+    <div class="row">
+      <select id="dates" aria-label="삭제할 날짜"></select>
+      <button id="delRecords" class="danger">대화 기록 파일 삭제</button>
+    </div>
+  </div>
+  <div id="msg" role="status"></div>
+
+  <div class="modal" id="confirm" role="dialog" aria-modal="true">
+    <div class="box">
+      <p id="confirmText"></p>
+      <div class="row">
+        <button id="cYes" class="danger">삭제</button>
+        <button id="cNo">취소</button>
+      </div>
+    </div>
+  </div>
+<script src="memory.js"></script>
+</body>
+</html>

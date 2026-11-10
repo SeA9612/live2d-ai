@@ -1,0 +1,22 @@
+/* 설정 화면 공통 스타일. 각 팀 화면에서 <link rel="stylesheet" href="common.css"> 로 사용 */
+:root {
+  --bg: #fbfaf8; --panel: #f3f1ee; --fg: #23211e; --muted: #6f6a63; --line: #e2ded8;
+  --accent: #c2410c; --accent-weak: #fde7dc; --hover: #ebe8e3; --danger: #b91c1c; --ok: #15803d;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1d1c1a; --panel: #262422; --fg: #ece9e4; --muted: #a39e96; --line: #3a3733;
+    --accent: #fb923c; --accent-weak: #3b2417; --hover: #302d2a; --danger: #f87171; --ok: #4ade80; }
+}
+html, body { background: var(--bg); color: var(--fg); font-family: "Malgun Gothic", "Segoe UI", sans-serif; font-size: 14px; }
+.page { padding: 22px 28px; max-width: 760px; }
+.page h2 { font-size: 20px; margin: 0 0 6px; }
+.page p.desc { color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.row label { flex: 1; }
+.row small { display: block; color: var(--muted); margin-top: 3px; }
+button.btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; font-size: 14px; }
+button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.btn.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
+input[type="text"], textarea, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+.status-ok { color: var(--ok); } .status-bad { color: var(--danger); }

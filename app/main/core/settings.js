@@ -28,7 +28,9 @@ const DEFAULTS = {
   'window.scale': 1.0,
   'window.bounds': null,
   'window.hidden': false,
-  'llm.chatProvider': 'codex',
+  // Codex 주간 사용량이 높아(2026-11-11 측정 93%) 기본 대화는 Claude 구독으로 시작한다.
+  'llm.chatProvider': 'claude',
+  'llm.screenProvider': 'claude',
   'llm.allowedProviders': ['codex', 'claude'],
   'llm.handoffTarget': 'chatgpt',
   'parts.appearance': 'hiyori_pro',

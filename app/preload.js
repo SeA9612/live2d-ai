@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('live2dai', {
   emit: (type, payload) => ipcRenderer.send('bus:emit', type, payload),
   on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   rpc: (name, args) => ipcRenderer.invoke('rpc', name, args),
+  // 설정 창: 다른 곳에서 특정 화면을 열어 달라고 할 때
+  onSettingsPage: (fn) => ipcRenderer.on('settings:page', (_e, page) => fn(page)),
 });

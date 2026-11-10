@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>성격(페르소나)</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --muted:#666; --line:#ddd; --accent:#3a6df0; --warn:#b26a00; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --fg:#e8e8e8; --muted:#a0a0a0; --line:#3a3b3f; --accent:#6f95ff; --warn:#f0b24a; --card:#2a2b2f; } }
+  body { margin:0; padding:20px; font:14px/1.6 "Malgun Gothic", sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.help { color:var(--muted); margin:0 0 12px; }
+  textarea { width:100%; box-sizing:border-box; min-height:320px; padding:10px; font:inherit; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; resize:vertical; }
+  .bar { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+  button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  #status { color:var(--muted); }
+  #status.dirty { color:var(--warn); }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:center; justify-content:center; }
+  .modal.show { display:flex; }
+  .modal .box { background:var(--card); padding:18px; border-radius:8px; max-width:360px; }
+</style>
+</head>
+<body>
+  <h1>성격(페르소나)</h1>
+  <p class="help">캐릭터의 성격과 말투를 자유롭게 적으세요. <b>적용</b>을 눌러야 지금 대화부터 바뀝니다. 편집 중에는 이전 성격이 계속 쓰입니다.
+    비워 두고 적용하면 기본 성격(다정·차분·장난기·발랄한 친구)이 됩니다. 성격을 바꿔도 기억은 그대로입니다.</p>
+  <textarea id="text" spellcheck="false" aria-label="페르소나 내용"></textarea>
+  <div class="bar">
+    <button id="apply" class="primary" disabled>적용</button>
+    <span id="status"></span>
+  </div>
+
+  <div class="modal" id="confirm" role="dialog" aria-modal="true">
+    <div class="box">
+      <p>적용하지 않은 변경이 있습니다.</p>
+      <div class="bar">
+        <button id="cApply" class="primary">적용</button>
+        <button id="cDiscard">변경 버리기</button>
+        <button id="cKeep">계속 편집</button>
+      </div>
+    </div>
+  </div>
+<script src="persona.js"></script>
+</body>
+</html>

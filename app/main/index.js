@@ -27,6 +27,7 @@ const MODULES = [
   './commands',
   './conversation',
   './proactive',
+  './ui',
   './tray',
 ];
 
