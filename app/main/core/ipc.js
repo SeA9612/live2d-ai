@@ -48,7 +48,10 @@ function init(ctx) {
   bus.on('*', (ev) => {
     if (!TO_RENDERER.has(ev.type)) return;
     for (const w of BrowserWindow.getAllWindows()) {
-      if (!w.isDestroyed()) w.webContents.send('bus:event', ev);
+      if (w.isDestroyed() || w.webContents.isDestroyed() || w.webContents.isCrashed()) continue;
+      try {
+        w.webContents.send('bus:event', ev);
+      } catch { /* 창이 닫히는 중이면 건너뜀 */ }
     }
   });
 }

@@ -124,6 +124,9 @@ function init(ctx) {
     emitState();
   }
 
+  // emitState가 시작 직후(전체화면 감지)에도 불릴 수 있어 먼저 선언한다.
+  let stateTimer = null;
+
   const fullscreen = createFullscreenWatcher({
     getCharacterPhysRect: () => {
       if (!win || win.isDestroyed()) return null;
@@ -308,7 +311,6 @@ function init(ctx) {
     };
   }
 
-  let stateTimer = null;
   function emitState() {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(() => bus.emitEvent('window.state', state()), 50);
