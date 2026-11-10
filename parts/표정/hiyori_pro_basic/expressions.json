@@ -1,0 +1,79 @@
+{
+  "schema": "l2d-expressions/1",
+  "id": "hiyori_pro_basic",
+  "note": "우리가 작성한 표정. blend: Overwrite=lerp(현재,값,세기) / Add=값×세기 / Multiply=현재×lerp(1,값,세기). 눈 뜨기는 Multiply로 두어 깜빡임이 계속 동작한다.",
+  "expressions": [
+    { "name": "neutral", "fadeIn": 0.4, "fadeOut": 0.4, "params": [] },
+    { "name": "joy", "fadeIn": 0.3, "fadeOut": 0.4, "params": [
+      { "id": "ParamEyeLOpen", "value": 0.1, "blend": "Multiply" },
+      { "id": "ParamEyeROpen", "value": 0.1, "blend": "Multiply" },
+      { "id": "ParamEyeLSmile", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamEyeRSmile", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamMouthForm", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamMouthOpenY", "value": 0.35, "blend": "Add" },
+      { "id": "ParamCheek", "value": 0.6, "blend": "Overwrite" },
+      { "id": "ParamBrowLY", "value": 0.3, "blend": "Add" },
+      { "id": "ParamBrowRY", "value": 0.3, "blend": "Add" }
+    ] },
+    { "name": "surprise", "fadeIn": 0.12, "fadeOut": 0.5, "params": [
+      { "id": "ParamEyeLOpen", "value": 1.2, "blend": "Multiply" },
+      { "id": "ParamEyeROpen", "value": 1.2, "blend": "Multiply" },
+      { "id": "ParamBrowLY", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamBrowRY", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamMouthOpenY", "value": 0.6, "blend": "Overwrite" },
+      { "id": "ParamMouthForm", "value": -0.2, "blend": "Overwrite" },
+      { "id": "ParamShoulder", "value": 0.6, "blend": "Add" }
+    ] },
+    { "name": "worry", "fadeIn": 0.4, "fadeOut": 0.5, "params": [
+      { "id": "ParamBrowLAngle", "value": -0.7, "blend": "Overwrite" },
+      { "id": "ParamBrowRAngle", "value": -0.7, "blend": "Overwrite" },
+      { "id": "ParamBrowLForm", "value": -0.8, "blend": "Overwrite" },
+      { "id": "ParamBrowRForm", "value": -0.8, "blend": "Overwrite" },
+      { "id": "ParamBrowLY", "value": 0.3, "blend": "Add" },
+      { "id": "ParamBrowRY", "value": 0.3, "blend": "Add" },
+      { "id": "ParamMouthForm", "value": -1, "blend": "Overwrite" },
+      { "id": "ParamEyeBallY", "value": -0.2, "blend": "Add" }
+    ] },
+    { "name": "regret", "fadeIn": 0.5, "fadeOut": 0.6, "params": [
+      { "id": "ParamEyeLOpen", "value": 0.7, "blend": "Multiply" },
+      { "id": "ParamEyeROpen", "value": 0.7, "blend": "Multiply" },
+      { "id": "ParamBrowLY", "value": -0.4, "blend": "Overwrite" },
+      { "id": "ParamBrowRY", "value": -0.4, "blend": "Overwrite" },
+      { "id": "ParamBrowLForm", "value": -1, "blend": "Overwrite" },
+      { "id": "ParamBrowRForm", "value": -1, "blend": "Overwrite" },
+      { "id": "ParamMouthForm", "value": -1.5, "blend": "Overwrite" },
+      { "id": "ParamAngleY", "value": -10, "blend": "Add" },
+      { "id": "ParamEyeBallY", "value": -0.5, "blend": "Add" }
+    ] },
+    { "name": "shy", "fadeIn": 0.3, "fadeOut": 0.6, "params": [
+      { "id": "ParamCheek", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamEyeLSmile", "value": 0.5, "blend": "Overwrite" },
+      { "id": "ParamEyeRSmile", "value": 0.5, "blend": "Overwrite" },
+      { "id": "ParamEyeLOpen", "value": 0.55, "blend": "Multiply" },
+      { "id": "ParamEyeROpen", "value": 0.55, "blend": "Multiply" },
+      { "id": "ParamMouthForm", "value": 0.2, "blend": "Overwrite" },
+      { "id": "ParamAngleY", "value": -7, "blend": "Add" },
+      { "id": "ParamAngleZ", "value": 7, "blend": "Add" },
+      { "id": "ParamEyeBallY", "value": -0.5, "blend": "Add" },
+      { "id": "ParamEyeBallX", "value": 0.4, "blend": "Add" }
+    ] },
+    { "name": "angry", "fadeIn": 0.25, "fadeOut": 0.5, "params": [
+      { "id": "ParamBrowLAngle", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamBrowRAngle", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamBrowLForm", "value": -1, "blend": "Overwrite" },
+      { "id": "ParamBrowRForm", "value": -1, "blend": "Overwrite" },
+      { "id": "ParamBrowLY", "value": -0.6, "blend": "Overwrite" },
+      { "id": "ParamBrowRY", "value": -0.6, "blend": "Overwrite" },
+      { "id": "ParamMouthForm", "value": -1.6, "blend": "Overwrite" },
+      { "id": "ParamCheek", "value": 0.4, "blend": "Overwrite" },
+      { "id": "ParamEyeLOpen", "value": 0.85, "blend": "Multiply" },
+      { "id": "ParamEyeROpen", "value": 0.85, "blend": "Multiply" }
+    ] },
+    { "name": "wink", "fadeIn": 0.08, "fadeOut": 0.15, "params": [
+      { "id": "ParamEyeLOpen", "value": 0, "blend": "Multiply" },
+      { "id": "ParamEyeLSmile", "value": 0.6, "blend": "Overwrite" },
+      { "id": "ParamMouthForm", "value": 1, "blend": "Overwrite" },
+      { "id": "ParamCheek", "value": 0.3, "blend": "Overwrite" }
+    ] }
+  ]
+}

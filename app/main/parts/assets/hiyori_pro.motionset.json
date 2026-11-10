@@ -1,0 +1,50 @@
+{
+  "name": "히요리 기본 움직임",
+  "note": "ours/ 모션은 tools/model/make-motions.cjs로 만든 우리 파일. procedural 항목은 렌더러가 코드로 만든다.",
+  "motions": [
+    { "id": "wave", "file": "ours/wave.motion3.json", "origin": "ours", "tags": ["wave", "greet"], "requires": ["ParamArmRB", "ParamHandRB"], "fadeIn": 0.35, "fadeOut": 0.45, "priority": 2, "overrides": "body" },
+    { "id": "think", "file": "ours/think.motion3.json", "origin": "ours", "tags": ["think"], "requires": ["ParamArmLB", "ParamArmRB"], "fadeIn": 0.4, "fadeOut": 0.5, "priority": 2, "overrides": "body" },
+    { "id": "point", "file": "ours/point.motion3.json", "origin": "ours", "tags": ["point"], "requires": ["ParamArmRB"], "fadeIn": 0.3, "fadeOut": 0.4, "priority": 2, "overrides": "body" },
+    { "id": "nod", "file": "ours/nod.motion3.json", "origin": "ours", "tags": ["nod"], "requires": ["ParamAngleY"], "fadeIn": 0.15, "fadeOut": 0.25, "priority": 2, "overrides": "head" },
+    { "id": "head_pat", "file": "ours/head_pat.motion3.json", "origin": "ours", "tags": ["react.click.head"], "requires": ["ParamAngleZ", "ParamEyeLSmile"], "fadeIn": 0.2, "fadeOut": 0.4, "priority": 3, "overrides": "all" },
+    { "id": "walk_cycle", "procedural": "legs.walk", "tags": ["walk"], "requiresCapability": ["walk.procedural"] },
+    { "id": "sit_edge", "procedural": "legs.sit", "tags": ["sit"], "requiresCapability": ["sit.procedural"] },
+    { "id": "lean_window", "procedural": "body.lean", "tags": ["lean"], "requiresCapability": ["lean.procedural"] },
+    { "id": "drag_flail", "procedural": "drag", "tags": ["react.drag"], "requires": ["ParamBodyAngleZ"] },
+    { "id": "tilt", "procedural": "head.tilt", "tags": ["tilt"], "requires": ["ParamAngleZ"] },
+    { "id": "state_listen", "procedural": "state.listening", "tags": ["listening"], "requires": ["ParamAngleZ", "ParamEyeBallX"] },
+    { "id": "state_think", "procedural": "state.thinking", "tags": ["thinking"], "requires": ["ParamEyeBallY", "ParamAngleZ"] },
+    { "id": "state_speak", "procedural": "state.speaking", "tags": ["speaking"], "requires": ["ParamMouthOpenY"] },
+    { "id": "state_work", "procedural": "state.working", "tags": ["working"], "requires": ["ParamAngleY", "ParamEyeBallY"] },
+    { "id": "state_done", "procedural": "state.done", "tags": ["done"], "requires": ["ParamEyeLSmile"] },
+    { "id": "state_error", "procedural": "state.error", "tags": ["error"], "requires": ["ParamBrowLForm"] },
+    { "id": "state_idle", "procedural": "state.idle", "tags": ["idle"], "requires": ["ParamBreath"] }
+  ],
+  "stateMap": {
+    "idle": ["state_idle"],
+    "listening": ["state_listen"],
+    "thinking": ["state_think", "think"],
+    "speaking": ["state_speak"],
+    "working": ["state_work"],
+    "done": ["state_done"],
+    "error": ["state_error"],
+    "react.click.head": ["head_pat"],
+    "react.click.body": ["tap_body"],
+    "react.click.legs": ["leg_swap", "flick_body"],
+    "react.drag": ["drag_flail"],
+    "walk": ["walk_cycle"],
+    "sit": ["sit_edge"],
+    "lean": ["lean_window"],
+    "wave": ["wave"],
+    "point": ["point"],
+    "nod": ["nod"],
+    "tilt": ["tilt"]
+  },
+  "transitions": [
+    { "from": "walk", "to": "stand", "blend": 0.3 },
+    { "from": "stand", "to": "sit", "blend": 0.45 },
+    { "from": "stand", "to": "lean", "blend": 0.45 },
+    { "from": "sit", "to": "stand", "blend": 0.4 },
+    { "from": "lean", "to": "stand", "blend": 0.4 }
+  ]
+}

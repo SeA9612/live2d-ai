@@ -1,0 +1,572 @@
+{
+  "schema": "l2d-motionset/1",
+  "id": "hiyori_pro_basic",
+  "name": "히요리 기본 움직임",
+  "importedAt": "2026-11-10T15:38:10.847Z",
+  "source": "D:\\개인작업\\Live2D AI supporter\\자료\\모델\\hiyori_ko\\hiyori_pro\\runtime",
+  "targetAppearance": [
+    "hiyori_pro"
+  ],
+  "physics": "origin/hiyori_pro_t11.physics3.json",
+  "pose": "origin/hiyori_pro_t11.pose3.json",
+  "physicsParams": [
+    "ParamAngleX",
+    "ParamAngleZ",
+    "ParamBodyAngleX",
+    "ParamBodyAngleZ",
+    "ParamHairFront",
+    "ParamHairBack",
+    "ParamSideupRibbon",
+    "ParamSkirt",
+    "ParamBodyAngleY",
+    "ParamSkirt2",
+    "ParamRibbon",
+    "ParamBustY",
+    "Param_Angle_Rotation_1_ArtMesh61",
+    "Param_Angle_Rotation_2_ArtMesh61",
+    "Param_Angle_Rotation_3_ArtMesh61",
+    "Param_Angle_Rotation_4_ArtMesh61",
+    "Param_Angle_Rotation_5_ArtMesh61",
+    "Param_Angle_Rotation_6_ArtMesh61",
+    "Param_Angle_Rotation_7_ArtMesh61",
+    "Param_Angle_Rotation_1_ArtMesh62",
+    "Param_Angle_Rotation_2_ArtMesh62",
+    "Param_Angle_Rotation_3_ArtMesh62",
+    "Param_Angle_Rotation_4_ArtMesh62",
+    "Param_Angle_Rotation_5_ArtMesh62",
+    "Param_Angle_Rotation_6_ArtMesh62",
+    "Param_Angle_Rotation_7_ArtMesh62",
+    "Param_Angle_Rotation_1_ArtMesh54",
+    "Param_Angle_Rotation_2_ArtMesh54",
+    "Param_Angle_Rotation_3_ArtMesh54",
+    "Param_Angle_Rotation_4_ArtMesh54",
+    "Param_Angle_Rotation_5_ArtMesh54",
+    "Param_Angle_Rotation_6_ArtMesh54",
+    "Param_Angle_Rotation_7_ArtMesh54",
+    "Param_Angle_Rotation_1_ArtMesh55",
+    "Param_Angle_Rotation_2_ArtMesh55",
+    "Param_Angle_Rotation_3_ArtMesh55",
+    "Param_Angle_Rotation_4_ArtMesh55",
+    "Param_Angle_Rotation_5_ArtMesh55",
+    "Param_Angle_Rotation_6_ArtMesh55",
+    "Param_Angle_Rotation_7_ArtMesh55"
+  ],
+  "poseParts": [
+    "PartArmA",
+    "PartArmB"
+  ],
+  "lipsync": {
+    "param": "ParamMouthOpenY",
+    "formParam": "ParamMouthForm",
+    "gain": 1
+  },
+  "motions": [
+    {
+      "id": "idle_look",
+      "file": "origin/hiyori_m01.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "idle.variant"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "idle_talk",
+      "file": "origin/hiyori_m02.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "talk.variant"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "idle_wide",
+      "file": "origin/hiyori_m05.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "idle.variant"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "leg_swap",
+      "file": "origin/hiyori_m03.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "react.click.legs"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "sulk",
+      "file": "origin/hiyori_m04.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "sulk"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "arms_b_gesture",
+      "file": "origin/hiyori_m06.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "cheer"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "tap_surprise",
+      "file": "origin/hiyori_m07.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "react.surprise"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "arms_b_smile",
+      "file": "origin/hiyori_m08.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "happy"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "tap_body",
+      "file": "origin/hiyori_m09.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "react.click.body"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "flick_body",
+      "file": "origin/hiyori_m10.motion3.json",
+      "origin": "live2d",
+      "tags": [
+        "react.click.legs.alt"
+      ],
+      "requires": [
+        "ParamAngleX",
+        "ParamAngleY",
+        "ParamAngleZ",
+        "ParamBrowLAngle",
+        "ParamBrowRAngle",
+        "ParamBodyAngleX",
+        "ParamBodyAngleY",
+        "ParamBodyAngleZ"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "wave",
+      "file": "ours/wave.motion3.json",
+      "origin": "ours",
+      "tags": [
+        "wave",
+        "greet"
+      ],
+      "requires": [
+        "ParamArmRB",
+        "ParamHandRB"
+      ],
+      "fadeIn": 0.35,
+      "fadeOut": 0.45,
+      "priority": 2,
+      "overrides": "body"
+    },
+    {
+      "id": "think",
+      "file": "ours/think.motion3.json",
+      "origin": "ours",
+      "tags": [
+        "think"
+      ],
+      "requires": [
+        "ParamArmLB",
+        "ParamArmRB"
+      ],
+      "fadeIn": 0.4,
+      "fadeOut": 0.5,
+      "priority": 2,
+      "overrides": "body"
+    },
+    {
+      "id": "point",
+      "file": "ours/point.motion3.json",
+      "origin": "ours",
+      "tags": [
+        "point"
+      ],
+      "requires": [
+        "ParamArmRB"
+      ],
+      "fadeIn": 0.3,
+      "fadeOut": 0.4,
+      "priority": 2,
+      "overrides": "body"
+    },
+    {
+      "id": "nod",
+      "file": "ours/nod.motion3.json",
+      "origin": "ours",
+      "tags": [
+        "nod"
+      ],
+      "requires": [
+        "ParamAngleY"
+      ],
+      "fadeIn": 0.15,
+      "fadeOut": 0.25,
+      "priority": 2,
+      "overrides": "head"
+    },
+    {
+      "id": "head_pat",
+      "file": "ours/head_pat.motion3.json",
+      "origin": "ours",
+      "tags": [
+        "react.click.head"
+      ],
+      "requires": [
+        "ParamAngleZ",
+        "ParamEyeLSmile"
+      ],
+      "fadeIn": 0.2,
+      "fadeOut": 0.4,
+      "priority": 3,
+      "overrides": "all"
+    },
+    {
+      "id": "walk_cycle",
+      "procedural": "legs.walk",
+      "tags": [
+        "walk"
+      ],
+      "requiresCapability": [
+        "walk.procedural"
+      ]
+    },
+    {
+      "id": "sit_edge",
+      "procedural": "legs.sit",
+      "tags": [
+        "sit"
+      ],
+      "requiresCapability": [
+        "sit.procedural"
+      ]
+    },
+    {
+      "id": "lean_window",
+      "procedural": "body.lean",
+      "tags": [
+        "lean"
+      ],
+      "requiresCapability": [
+        "lean.procedural"
+      ]
+    },
+    {
+      "id": "drag_flail",
+      "procedural": "drag",
+      "tags": [
+        "react.drag"
+      ],
+      "requires": [
+        "ParamBodyAngleZ"
+      ]
+    },
+    {
+      "id": "tilt",
+      "procedural": "head.tilt",
+      "tags": [
+        "tilt"
+      ],
+      "requires": [
+        "ParamAngleZ"
+      ]
+    },
+    {
+      "id": "state_listen",
+      "procedural": "state.listening",
+      "tags": [
+        "listening"
+      ],
+      "requires": [
+        "ParamAngleZ",
+        "ParamEyeBallX"
+      ]
+    },
+    {
+      "id": "state_think",
+      "procedural": "state.thinking",
+      "tags": [
+        "thinking"
+      ],
+      "requires": [
+        "ParamEyeBallY",
+        "ParamAngleZ"
+      ]
+    },
+    {
+      "id": "state_speak",
+      "procedural": "state.speaking",
+      "tags": [
+        "speaking"
+      ],
+      "requires": [
+        "ParamMouthOpenY"
+      ]
+    },
+    {
+      "id": "state_work",
+      "procedural": "state.working",
+      "tags": [
+        "working"
+      ],
+      "requires": [
+        "ParamAngleY",
+        "ParamEyeBallY"
+      ]
+    },
+    {
+      "id": "state_done",
+      "procedural": "state.done",
+      "tags": [
+        "done"
+      ],
+      "requires": [
+        "ParamEyeLSmile"
+      ]
+    },
+    {
+      "id": "state_error",
+      "procedural": "state.error",
+      "tags": [
+        "error"
+      ],
+      "requires": [
+        "ParamBrowLForm"
+      ]
+    },
+    {
+      "id": "state_idle",
+      "procedural": "state.idle",
+      "tags": [
+        "idle"
+      ],
+      "requires": [
+        "ParamBreath"
+      ]
+    }
+  ],
+  "stateMap": {
+    "idle": [
+      "state_idle"
+    ],
+    "listening": [
+      "state_listen"
+    ],
+    "thinking": [
+      "state_think",
+      "think"
+    ],
+    "speaking": [
+      "state_speak"
+    ],
+    "working": [
+      "state_work"
+    ],
+    "done": [
+      "state_done"
+    ],
+    "error": [
+      "state_error"
+    ],
+    "react.click.head": [
+      "head_pat"
+    ],
+    "react.click.body": [
+      "tap_body"
+    ],
+    "react.click.legs": [
+      "leg_swap",
+      "flick_body"
+    ],
+    "react.drag": [
+      "drag_flail"
+    ],
+    "walk": [
+      "walk_cycle"
+    ],
+    "sit": [
+      "sit_edge"
+    ],
+    "lean": [
+      "lean_window"
+    ],
+    "wave": [
+      "wave"
+    ],
+    "point": [
+      "point"
+    ],
+    "nod": [
+      "nod"
+    ],
+    "tilt": [
+      "tilt"
+    ]
+  },
+  "transitions": [
+    {
+      "from": "walk",
+      "to": "stand",
+      "blend": 0.3
+    },
+    {
+      "from": "stand",
+      "to": "sit",
+      "blend": 0.45
+    },
+    {
+      "from": "stand",
+      "to": "lean",
+      "blend": 0.45
+    },
+    {
+      "from": "sit",
+      "to": "stand",
+      "blend": 0.4
+    },
+    {
+      "from": "lean",
+      "to": "stand",
+      "blend": 0.4
+    }
+  ]
+}

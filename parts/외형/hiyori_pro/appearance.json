@@ -1,0 +1,905 @@
+{
+  "schema": "l2d-appearance/1",
+  "id": "hiyori_pro",
+  "name": "모모세 히요리 (PRO)",
+  "importedAt": "2026-11-10T15:38:10.821Z",
+  "source": "D:\\개인작업\\Live2D AI supporter\\자료\\모델\\hiyori_ko\\hiyori_pro\\runtime",
+  "license": {
+    "type": "live2d-free-material",
+    "url": "https://www.live2d.com/ko/download/sample-data/",
+    "note": "Live2D 무상 제공 소재 이용 허락 계약 대상"
+  },
+  "model3": "hiyori_pro_t11.model3.json",
+  "files": {
+    "moc3": {
+      "path": "hiyori_pro_t11.moc3",
+      "mocVersion": 3,
+      "sha256": "608d62c9a65cf537ac25ca9e710e687dbef98ee0a0575e0ee8e27bfdc446cd5e"
+    },
+    "textures": [
+      "hiyori_pro_t11.2048/texture_00.png",
+      "hiyori_pro_t11.2048/texture_01.png"
+    ],
+    "displayInfo": "hiyori_pro_t11.cdi3.json"
+  },
+  "canvas": {
+    "widthPx": 2976,
+    "heightPx": 4175,
+    "pixelsPerUnit": 2976,
+    "originPx": [
+      1488,
+      2087.5
+    ]
+  },
+  "coordinate": "core-units-yup",
+  "parameters": [
+    {
+      "id": "ParamAngleX",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "role": "head.yaw"
+    },
+    {
+      "id": "ParamAngleY",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "role": "head.pitch"
+    },
+    {
+      "id": "ParamAngleZ",
+      "min": -30,
+      "max": 30,
+      "default": 0,
+      "role": "head.roll"
+    },
+    {
+      "id": "ParamCheek",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "cheek"
+    },
+    {
+      "id": "ParamEyeLOpen",
+      "min": 0,
+      "max": 1.2000000476837158,
+      "default": 1,
+      "role": "eye.l.open"
+    },
+    {
+      "id": "ParamEyeLSmile",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "role": "eye.l.smile"
+    },
+    {
+      "id": "ParamEyeROpen",
+      "min": 0,
+      "max": 1.2000000476837158,
+      "default": 1,
+      "role": "eye.r.open"
+    },
+    {
+      "id": "ParamEyeRSmile",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "role": "eye.r.smile"
+    },
+    {
+      "id": "ParamEyeBallX",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "gaze.x"
+    },
+    {
+      "id": "ParamEyeBallY",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "gaze.y"
+    },
+    {
+      "id": "ParamBrowLY",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.l.y"
+    },
+    {
+      "id": "ParamBrowRY",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.r.y"
+    },
+    {
+      "id": "ParamBrowLX",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.l.x"
+    },
+    {
+      "id": "ParamBrowRX",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.r.x"
+    },
+    {
+      "id": "ParamBrowLAngle",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.l.angle"
+    },
+    {
+      "id": "ParamBrowRAngle",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.r.angle"
+    },
+    {
+      "id": "ParamBrowLForm",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.l.form"
+    },
+    {
+      "id": "ParamBrowRForm",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "brow.r.form"
+    },
+    {
+      "id": "ParamMouthForm",
+      "min": -2,
+      "max": 1,
+      "default": 1,
+      "role": "mouth.form"
+    },
+    {
+      "id": "ParamMouthOpenY",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "role": "mouth.open"
+    },
+    {
+      "id": "ParamBodyAngleX",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "body.yaw"
+    },
+    {
+      "id": "ParamBodyAngleY",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "body.pitch"
+    },
+    {
+      "id": "ParamBodyAngleZ",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "body.roll"
+    },
+    {
+      "id": "ParamBreath",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "role": "breath"
+    },
+    {
+      "id": "ParamShoulder",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "shoulder"
+    },
+    {
+      "id": "ParamLeg",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "role": "leg.r.stance"
+    },
+    {
+      "id": "ParamArmLA",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "arm.l.a"
+    },
+    {
+      "id": "ParamArmRA",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "arm.r.a"
+    },
+    {
+      "id": "ParamArmLB",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "arm.l.b"
+    },
+    {
+      "id": "ParamArmRB",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "arm.r.b"
+    },
+    {
+      "id": "ParamHandLB",
+      "min": -10,
+      "max": 10,
+      "default": 10,
+      "role": "hand.l.b"
+    },
+    {
+      "id": "ParamHandRB",
+      "min": -10,
+      "max": 10,
+      "default": 10,
+      "role": "hand.r.b"
+    },
+    {
+      "id": "ParamHandL",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "hand.l"
+    },
+    {
+      "id": "ParamHandR",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "hand.r"
+    },
+    {
+      "id": "ParamBustY",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "phys.bust"
+    },
+    {
+      "id": "ParamHairAhoge",
+      "min": -10,
+      "max": 10,
+      "default": 0,
+      "role": "hair.ahoge"
+    },
+    {
+      "id": "ParamHairFront",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "phys.hair.front"
+    },
+    {
+      "id": "ParamHairBack",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "phys.hair.back"
+    },
+    {
+      "id": "ParamSideupRibbon",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "ParamRibbon",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "ParamSkirt",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "phys.skirt"
+    },
+    {
+      "id": "ParamSkirt2",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "role": "phys.skirt2"
+    },
+    {
+      "id": "Param_Angle_Rotation_1_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_2_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_3_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_4_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_5_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_6_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_7_ArtMesh62",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_1_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_2_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_3_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_4_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_5_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_6_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_7_ArtMesh61",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_1_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_2_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_3_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_4_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_5_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_6_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_7_ArtMesh55",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_1_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_2_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_3_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_4_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_5_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_6_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    },
+    {
+      "id": "Param_Angle_Rotation_7_ArtMesh54",
+      "min": -45,
+      "max": 45,
+      "default": 0,
+      "role": null
+    }
+  ],
+  "parts": [
+    "PartCore",
+    "PartCheek",
+    "PartBrow",
+    "PartEye",
+    "PartNose",
+    "PartMouth",
+    "PartFace",
+    "PartEar",
+    "PartHairSide",
+    "PartHairFront",
+    "PartHairBack",
+    "PartNeck",
+    "PartArmA",
+    "PartArmB",
+    "PartBody",
+    "PartEyeBall",
+    "ArtMesh55_Skinning",
+    "Part4",
+    "ArtMesh54_Skinning",
+    "Part3",
+    "ArtMesh61_Skinning",
+    "Part",
+    "ArtMesh62_Skinning",
+    "Part2"
+  ],
+  "roles": {
+    "head.yaw": "ParamAngleX",
+    "head.pitch": "ParamAngleY",
+    "head.roll": "ParamAngleZ",
+    "cheek": "ParamCheek",
+    "eye.l.open": "ParamEyeLOpen",
+    "eye.l.smile": "ParamEyeLSmile",
+    "eye.r.open": "ParamEyeROpen",
+    "eye.r.smile": "ParamEyeRSmile",
+    "gaze.x": "ParamEyeBallX",
+    "gaze.y": "ParamEyeBallY",
+    "brow.l.y": "ParamBrowLY",
+    "brow.r.y": "ParamBrowRY",
+    "brow.l.x": "ParamBrowLX",
+    "brow.r.x": "ParamBrowRX",
+    "brow.l.angle": "ParamBrowLAngle",
+    "brow.r.angle": "ParamBrowRAngle",
+    "brow.l.form": "ParamBrowLForm",
+    "brow.r.form": "ParamBrowRForm",
+    "mouth.form": "ParamMouthForm",
+    "mouth.open": "ParamMouthOpenY",
+    "body.yaw": "ParamBodyAngleX",
+    "body.pitch": "ParamBodyAngleY",
+    "body.roll": "ParamBodyAngleZ",
+    "breath": "ParamBreath",
+    "shoulder": "ParamShoulder",
+    "leg.r.stance": "ParamLeg",
+    "arm.l.a": "ParamArmLA",
+    "arm.r.a": "ParamArmRA",
+    "arm.l.b": "ParamArmLB",
+    "arm.r.b": "ParamArmRB",
+    "hand.l.b": "ParamHandLB",
+    "hand.r.b": "ParamHandRB",
+    "hand.l": "ParamHandL",
+    "hand.r": "ParamHandR",
+    "phys.bust": "ParamBustY",
+    "hair.ahoge": "ParamHairAhoge",
+    "phys.hair.front": "ParamHairFront",
+    "phys.hair.back": "ParamHairBack",
+    "phys.skirt": "ParamSkirt",
+    "phys.skirt2": "ParamSkirt2"
+  },
+  "hitRegions": [
+    {
+      "id": "head",
+      "type": "drawables",
+      "drawables": [
+        "ArtMesh51",
+        "ArtMesh50",
+        "ArtMesh52",
+        "ArtMesh53",
+        "ArtMesh56",
+        "ArtMesh63",
+        "ArtMesh57",
+        "ArtMesh58",
+        "ArtMesh59",
+        "ArtMesh60"
+      ],
+      "padding": 0.01,
+      "priority": 3
+    },
+    {
+      "id": "legs",
+      "type": "drawables",
+      "drawables": [
+        "ArtMesh101",
+        "ArtMesh102",
+        "ArtMesh103",
+        "ArtMesh104",
+        "ArtMesh105",
+        "ArtMesh106"
+      ],
+      "priority": 2
+    },
+    {
+      "id": "body",
+      "type": "drawables",
+      "drawables": [
+        "HitArea",
+        "ArtMesh99",
+        "ArtMesh100",
+        "ArtMesh71",
+        "ArtMesh72",
+        "ArtMesh75",
+        "ArtMesh77",
+        "ArtMesh64"
+      ],
+      "priority": 1
+    }
+  ],
+  "rig": {
+    "legs": {
+      "R": {
+        "thigh": "ArtMesh101",
+        "shin": "ArtMesh102",
+        "foot": "ArtMesh106"
+      },
+      "L": {
+        "thigh": "ArtMesh103",
+        "shin": "ArtMesh104",
+        "foot": "ArtMesh105"
+      },
+      "occluder": "ArtMesh100",
+      "limits": {
+        "hip": [
+          -25,
+          35
+        ],
+        "knee": [
+          -10,
+          60
+        ],
+        "ankle": [
+          -20,
+          20
+        ]
+      }
+    },
+    "arms": {
+      "R": {
+        "upper": "ArtMesh72",
+        "fore": "ArtMesh71",
+        "hand": [
+          "ArtMesh70",
+          "ArtMesh73",
+          "ArtMesh74"
+        ],
+        "part": "PartArmA"
+      },
+      "L": {
+        "upper": "ArtMesh75",
+        "fore": "ArtMesh77",
+        "hand": [
+          "ArtMesh76",
+          "ArtMesh78",
+          "ArtMesh79"
+        ],
+        "part": "PartArmA"
+      }
+    },
+    "head": [
+      "ArtMesh51",
+      "ArtMesh50",
+      "ArtMesh52",
+      "ArtMesh53"
+    ],
+    "body": [
+      "ArtMesh99",
+      "ArtMesh100"
+    ]
+  },
+  "measured": {
+    "extent": {
+      "minX": -0.19,
+      "minY": -0.6697,
+      "maxX": 0.2143,
+      "maxY": 0.5997
+    },
+    "legs": {
+      "R": {
+        "hip": [
+          -0.0494,
+          -0.0921
+        ],
+        "knee": [
+          -0.0468,
+          -0.2844
+        ],
+        "ankle": [
+          -0.0612,
+          -0.5542
+        ],
+        "sole": [
+          -0.0484,
+          -0.6617
+        ],
+        "thighLen": 0.1923,
+        "shinLen": 0.2702
+      },
+      "L": {
+        "hip": [
+          0.0586,
+          -0.0934
+        ],
+        "knee": [
+          0.0399,
+          -0.2822
+        ],
+        "ankle": [
+          0.0141,
+          -0.583
+        ],
+        "sole": [
+          0.0024,
+          -0.6697
+        ],
+        "thighLen": 0.1897,
+        "shinLen": 0.3019
+      }
+    },
+    "arms": {
+      "R": {
+        "shoulder": [
+          -0.0871,
+          0.311
+        ],
+        "elbow": [
+          -0.0985,
+          0.1424
+        ],
+        "wrist": [
+          -0.1523,
+          -0.0678
+        ],
+        "upperLen": 0.169,
+        "foreLen": 0.217
+      },
+      "L": {
+        "shoulder": [
+          0.0856,
+          0.3066
+        ],
+        "elbow": [
+          0.0894,
+          0.1372
+        ],
+        "wrist": [
+          0.1673,
+          -0.0614
+        ],
+        "upperLen": 0.1694,
+        "foreLen": 0.2134
+      }
+    },
+    "head": {
+      "minX": -0.0949,
+      "minY": 0.3607,
+      "maxX": 0.0894,
+      "maxY": 0.5633
+    },
+    "body": {
+      "minX": -0.1269,
+      "minY": -0.1174,
+      "maxX": 0.1326,
+      "maxY": 0.3363
+    },
+    "feet": [
+      -0.023,
+      -0.6697
+    ],
+    "seat": [
+      0.0046,
+      -0.0928
+    ],
+    "leanElbow": [
+      0.0894,
+      0.1372
+    ]
+  },
+  "anchors": {
+    "feet": [
+      -0.023,
+      -0.6697
+    ],
+    "seat": [
+      0.0046,
+      -0.0928
+    ],
+    "leanElbow": [
+      0.0894,
+      0.1372
+    ],
+    "headTop": [
+      -0.0027500000000000024,
+      0.5997
+    ],
+    "headCenter": [
+      -0.0027500000000000024,
+      0.462
+    ]
+  },
+  "tuning": {
+    "fit": {
+      "heightFrac": 0.72,
+      "feetFrac": 0.97
+    },
+    "walk": {
+      "duty": 0.6,
+      "baseHz": 1.7,
+      "minHz": 0.9,
+      "maxHz": 2.6,
+      "strideMin": 0.04,
+      "strideMax": 0.16,
+      "lift": 0.045,
+      "bob": 0.006,
+      "kneeLift": 14,
+      "turnAngleX": 14,
+      "turnBodyX": 6,
+      "armSwing": 5,
+      "startSec": 0.18,
+      "stopSec": 0.3
+    },
+    "sit": {
+      "thighScale": 0.5,
+      "thighSpread": 6,
+      "shinSwing": 6,
+      "shinHz": 0.35,
+      "bodyLean": 3,
+      "handsLap": 26,
+      "upperIn": 6
+    },
+    "lean": {
+      "tilt": 7,
+      "upperOut": 52,
+      "foreUp": 118,
+      "legCross": 0,
+      "hipShift": 0.01
+    },
+    "drag": {
+      "flail": 14,
+      "legSwing": 10
+    }
+  },
+  "capabilities": [
+    "blink",
+    "wink",
+    "gaze",
+    "head",
+    "body",
+    "breath",
+    "shoulder",
+    "lipsync",
+    "expression",
+    "armA",
+    "armB",
+    "walk.procedural",
+    "sit.procedural",
+    "lean.procedural",
+    "arm.procedural"
+  ],
+  "textureInfo": [
+    {
+      "path": "hiyori_pro_t11.2048/texture_00.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "path": "hiyori_pro_t11.2048/texture_01.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file:">
+<link rel="stylesheet" href="common.css">
+<style>
+  .grid { display: flex; gap: 18px; align-items: flex-start; }
+  .preview { width: 220px; height: 360px; flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); position: relative; }
+  .preview canvas { width: 100%; height: 100%; display: block; }
+  .preview .poses { position: absolute; bottom: 6px; left: 6px; right: 6px; display: flex; gap: 4px; justify-content: center; }
+  .preview .poses button { font-size: 12px; padding: 3px 7px; }
+  .list { flex: 1; min-width: 0; }
+  .item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+  .item.on { border-color: var(--accent); background: var(--accent-weak); }
+  .item .name { font-weight: 600; }
+  .item small { color: var(--muted); display: block; margin-top: 2px; }
+  .badge { display: inline-block; font-size: 12px; border-radius: 6px; padding: 1px 7px; margin-left: 6px; }
+  .full { background: #dcfce7; color: #166534; } .partial { background: #fef9c3; color: #854d0e; } .needs-setup, .invalid { background: #fee2e2; color: #991b1b; }
+  pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); max-height: 160px; overflow: auto; }
+  h3 { font-size: 15px; margin: 18px 0 8px; }
+  .imp { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .imp input[type=text] { flex: 1; min-width: 200px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h2>외형·움직임</h2>
+  <p class="desc">캐릭터의 외형(모델)과 움직임 묶음을 고릅니다. 외형 파일은 parts/외형/, 움직임은 parts/움직임/에 저장됩니다. 외형이 없어도 대화·음성은 계속 됩니다.</p>
+  <div class="grid">
+    <div class="preview"><canvas id="pv"></canvas>
+      <div class="poses">
+        <button class="btn" data-pose="stand">서기</button><button class="btn" data-pose="walk">걷기</button>
+        <button class="btn" data-pose="sit">앉기</button><button class="btn" data-pose="lean">기대기</button>
+      </div>
+    </div>
+    <div class="list">
+      <h3 style="margin-top:0">외형</h3>
+      <div id="apps"></div>
+      <h3>움직임 묶음</h3>
+      <div id="motions"></div>
+      <div class="row"><label>호환 검사<small id="checkSummary">-</small></label><button class="btn" id="recheck">다시 검사</button></div>
+      <pre id="checkDetail"></pre>
+    </div>
+  </div>
+  <h3>새 외형 가져오기</h3>
+  <p class="desc">Live2D 런타임 폴더(model3.json이 있는 폴더) 경로를 넣으세요. 외형 파일만 복사하고, 모션·물리·포즈는 움직임 묶음으로 따로 가져옵니다.</p>
+  <div class="imp">
+    <input type="text" id="src" placeholder="예: D:\모델\runtime">
+    <input type="text" id="newId" placeholder="이름(영문·숫자)" style="flex:none;width:150px">
+    <button class="btn" id="impApp">외형 가져오기</button>
+    <button class="btn" id="impMotion">움직임 가져오기</button>
+  </div>
+  <p id="impMsg" class="desc"></p>
+</div>
+<script src="../character/dist/live2dcubismcore.min.js"></script>
+<script src="../character/dist/preview.js"></script>
+<script src="parts.js"></script>
+</body>
+</html>

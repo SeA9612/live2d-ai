@@ -1,0 +1,27 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "hiyori_pro_t11.moc3",
+    "Textures": [
+      "hiyori_pro_t11.2048/texture_00.png",
+      "hiyori_pro_t11.2048/texture_01.png"
+    ],
+    "DisplayInfo": "hiyori_pro_t11.cdi3.json"
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    }
+  ],
+  "HitAreas": [
+    {
+      "Id": "HitArea",
+      "Name": "Body"
+    }
+  ]
+}

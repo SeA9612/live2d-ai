@@ -30,5 +30,12 @@ _repo_clone/
 Thumbs.db
 
 # Claude Code 개인 설정
-.claude/settings.local.json
+.claude/
 목소리-비교/
+
+# 카테고리 1·2: Live2D 원본 유래 파일은 GitHub에 올리지 않음(우리 manifest·우리 모션은 포함)
+parts/외형/*/*.moc3
+parts/외형/*/**/*.png
+parts/외형/*/*.cdi3.json
+parts/움직임/*/origin/
+# 렌더러 빌드 결과(Cubism Core 복사본 포함)는 dist/ 규칙으로 제외됨

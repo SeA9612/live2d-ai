@@ -6,13 +6,15 @@
   "main": "app/main/index.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/"
+    "test": "node --test tests/",
+    "build:renderer": "node tools/build-renderer.mjs"
   },
   "dependencies": {
     "koffi": "3.3.4",
     "ws": "8.22.0"
   },
   "devDependencies": {
-    "electron": "44.9.1"
+    "electron": "44.9.1",
+    "esbuild": "0.28.2"
   }
 }

@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- 캐릭터 창(카테고리 1·2). 빌드: node tools/build-renderer.mjs → dist/ -->
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file:; connect-src 'self' ws://127.0.0.1:* blob: data:; media-src 'self' blob: data: mediastream:; worker-src 'self' blob:">
+  <title>캐릭터</title>
+  <link rel="stylesheet" href="character.css">
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="bubble" class="hit" title="눌러서 대화 창 열기"><div id="bubble-text"></div></div>
+  <div id="think" class="hit"><span></span><span></span><span></span></div>
+  <button id="mic" class="hit" aria-label="마이크"><span class="icon">🎤</span></button>
+  <div id="status" class="hit" title="외형 없음"><span>🙂</span></div>
+  <script src="dist/live2dcubismcore.min.js"></script>
+  <script src="dist/character.js"></script>
+  <!-- 음성(카테고리 8·9). 파일이 없어도 나머지는 동작한다 -->
+  <script src="audio/voice-client.js" onerror="this.remove()"></script>
+</body>
+</html>
