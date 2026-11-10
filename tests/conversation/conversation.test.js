@@ -136,13 +136,43 @@ test('재생 중에는 다음 음성을 끊지 않고 이어서 재생한다', a
   bus.removeAllListeners();
 });
 
+test('화면 공유 중 화면 질문에는 지금 화면을 함께 보낸다', async () => {
+  let sentImages = null;
+  const img = [{ mime: 'image/jpeg', base64: 'AAAA' }];
+  const ctx = makeCtx({
+    screen: { isActive: () => true, captureForQuestion: async () => img, getContextText: () => '' },
+    llm: { chat: async ({ images }) => { sentImages = images; return { text: '응 봤어!' }; } },
+  });
+  await ctx.modules.conversation.handleUserInput('지금 저거 봤어?', 'voice');
+  assert.deepStrictEqual(sentImages, img);
+  sentImages = 'none';
+  await ctx.modules.conversation.handleUserInput('오늘 저녁 뭐 먹지', 'voice');
+  assert.strictEqual(sentImages, undefined);
+  bus.removeAllListeners();
+});
+
+test('화면 공유가 꺼져 있으면 화면을 보내지 않는다', async () => {
+  let captured = false;
+  let sentImages = 'x';
+  const ctx = makeCtx({
+    screen: { isActive: () => false, captureForQuestion: async () => { captured = true; return []; } },
+    llm: { chat: async ({ images }) => { sentImages = images; return { text: '화면은 지금 안 보고 있어' }; } },
+  });
+  await ctx.modules.conversation.handleUserInput('방금 저거 봤어?', 'chat');
+  assert.strictEqual(captured, false);
+  assert.strictEqual(sentImages, undefined);
+  bus.removeAllListeners();
+});
+
 test('집중 모드에서는 먼저 말 걸기를 하지 않는다', async () => {
-  const ctx = makeCtx({ llm: { chat: async () => ({ text: '심심해?' }) } });
+  let calls = 0;
+  const ctx = makeCtx({ llm: { chat: async () => { calls++; return { text: '심심해?' }; } } });
   settings.set('focusMode', true);
   const seen = record(['tts.request', 'reply.text']);
   const r = await ctx.modules.conversation.speakSpontaneous({ kind: 'proactive', instruction: '먼저 말 걸기' });
   assert.deepStrictEqual(r, { spoken: false, reason: 'focus' });
   assert.strictEqual(seen.length, 0);
+  assert.strictEqual(calls, 0, '집중 모드에서는 LLM도 부르지 않는다');
   settings.set('focusMode', false);
   bus.removeAllListeners();
 });

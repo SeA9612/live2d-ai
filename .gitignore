@@ -2,6 +2,7 @@
 node_modules/
 dist/
 voice/.venv/
+voice/models/
 __pycache__/
 *.pyc
 
@@ -30,3 +31,4 @@ Thumbs.db
 
 # Claude Code 개인 설정
 .claude/settings.local.json
+목소리-비교/

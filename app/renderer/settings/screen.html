@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>화면 함께 보기</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --muted:#666; --line:#ddd; --accent:#3a6df0; --danger:#c62828; --warn:#b26a00; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --fg:#e8e8e8; --muted:#a0a0a0; --line:#3a3b3f; --accent:#6f95ff; --danger:#ef5350; --warn:#f0b24a; --card:#2a2b2f; } }
+  body { margin:0; padding:20px; font:14px/1.6 "Malgun Gothic", sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:18px; margin:0 0 8px; }
+  h2 { font-size:15px; margin:0 0 4px; }
+  p.help { color:var(--muted); margin:0 0 8px; font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  select { font:inherit; padding:4px 6px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:4px; flex:1; min-width:200px; }
+  button { font:inherit; padding:5px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .preview { position:relative; background:#111; border-radius:6px; aspect-ratio:16/9; overflow:hidden; margin-top:8px; }
+  .preview video { width:100%; height:100%; object-fit:contain; display:block; }
+  .preview .tag { position:absolute; left:6px; top:6px; background:rgba(0,0,0,.6); color:#eee; padding:1px 8px; border-radius:10px; font-size:12px; }
+  .preview .fps { position:absolute; right:6px; top:6px; background:rgba(0,0,0,.6); color:#eee; padding:1px 8px; border-radius:10px; font-size:12px; }
+  .live { color:var(--danger); font-weight:bold; }
+  .slider { display:flex; align-items:center; gap:10px; }
+  .slider input { flex:1; accent-color:var(--accent); }
+  .ticks { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; padding:0 2px; margin-right:3.3em; }
+  ul { list-style:none; margin:0; padding:0; font-size:13px; }
+  li { padding:3px 0; border-bottom:1px solid var(--line); }
+  li .d { color:var(--muted); margin-right:6px; }
+  #msg { min-height:1.4em; color:var(--warn); font-size:13px; }
+  #stats { font-size:12px; color:var(--muted); white-space:pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>화면 함께 보기</h1>
+  <p class="help">선택한 모니터를 캐릭터와 함께 봅니다. 화면 변화는 이 컴퓨터에서 계속 감지하고(무료), 의미 있는 변화가 있을 때만 화면 한 장을 연결된 AI(구독)로 보내 이해합니다.
+    화면 이미지·영상은 저장하지 않으며, 공유를 멈추면 메모리에 있던 최근 화면과 관찰도 바로 지웁니다.</p>
+
+  <div class="card">
+    <h2>모니터</h2>
+    <div class="row">
+      <select id="display" aria-label="공유할 모니터"></select>
+      <button id="start" class="primary">공유 시작</button>
+      <button id="stop" class="danger" disabled>공유 중지</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <span id="state">공유 중이 아님</span>
+      <span style="flex:1"></span>
+      <button id="popout">미리보기 창 열기</button>
+    </div>
+    <div class="preview"><video id="v" muted playsinline></video><span class="tag" id="tag">미리보기</span><span class="fps" id="fps"></span></div>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>화면 반응량</h2>
+    <p class="help">먼저 감상·질문을 하는 정도와 화면을 AI에 보내는 빈도입니다. 0이어도 직접 물으면 대답합니다. 집중 모드에서는 먼저 말하지 않습니다.</p>
+    <div class="slider"><input type="range" id="react" min="0" max="4" step="1" aria-label="화면 반응량"><b id="reactVal"></b></div>
+    <div class="ticks"><span>0</span><span>2.5</span><span>5</span><span>7.5</span><span>10</span></div>
+  </div>
+
+  <div class="card">
+    <h2>AI가 최근 본 것 <span class="help">(메모리에만 있고 공유 중지 시 삭제)</span></h2>
+    <ul id="obs"><li class="help">아직 없음</li></ul>
+    <details style="margin-top:8px"><summary class="help">측정값</summary><div id="stats"></div></details>
+  </div>
+<script src="../screen-preview/preview-core.js"></script>
+<script src="screen.js"></script>
+</body>
+</html>

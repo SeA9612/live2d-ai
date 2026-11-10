@@ -1,0 +1,548 @@
+'use strict';
+// 카테고리 11 실행 검사: 출처 규칙, 마이크, 다른 팀 기능 없음 대비, 타이머, 잠금 실행기 주입, 되묻기.
+// 실제 화면 잠금·LLM 호출·창 이동은 하지 않는다(모두 가짜 객체).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('events');
+const commands = require('../../app/main/commands');
+
+function makeBus() {
+  const b = new EventEmitter();
+  b.events = [];
+  b.emitEvent = (type, payload = {}) => { const ev = { type, ts: 0, ...payload }; b.events.push(ev); b.emit(type, ev); return ev; };
+  b.of = (type) => b.events.filter((e) => e.type === type);
+  return b;
+}
+
+function makeSettings(init = {}) {
+  const v = { 'mic.enabled': true, 'voice.outputEnabled': true, 'voice.volume': 0.8, focusMode: false, 'window.roam': false, 'window.scale': 1, 'window.hidden': false, 'screen.displayId': null, 'character.name': '히요리', 'llm.handoffTarget': 'chatgpt', 'mic.shortcut': 'Ctrl+Alt+M', ...init };
+  return { get: (k) => v[k], set: (k, x) => { v[k] = x; return true; }, values: v };
+}
+
+// 가짜 시계·타이머
+function makeClock(start = new Date(2026, 10, 11, 15, 25, 0).getTime()) {
+  let t = start;
+  const q = [];
+  return {
+    now: () => t,
+    setTimeout: (fn, ms) => { const h = { fn, at: t + ms, done: false }; q.push(h); return h; },
+    clearTimeout: (h) => { if (h) h.done = true; },
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        const next = q.filter((h) => !h.done && h.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        t = next.at; next.done = true; next.fn();
+      }
+      t = end;
+    },
+  };
+}
+
+const DISPLAYS = [
+  { id: 11, primary: false, workArea: { x: -1920, y: 0, width: 1920, height: 1040 } },
+  { id: 22, primary: true, workArea: { x: 0, y: 0, width: 2560, height: 1392 } },
+];
+
+function makeWindowMod({ displays = DISPLAYS, windows = [], bounds = { x: 1000, y: 600, width: 400, height: 700 } } = {}) {
+  const calls = [];
+  const rec = (name) => (...a) => { calls.push([name, ...a]); return Promise.resolve({ ok: true, message: '' }); };
+  return {
+    calls,
+    placement: {
+      stepAside: rec('stepAside'), moveTo: rec('moveTo'), goToDisplay: rec('goToDisplay'),
+      startRoam: (...a) => { calls.push(['startRoam', ...a]); return { ok: true }; },
+      stopRoam: (...a) => { calls.push(['stopRoam', ...a]); return { ok: true }; },
+      hide: (...a) => { calls.push(['hide', ...a]); return { ok: true }; },
+      show: (...a) => { calls.push(['show', ...a]); return { ok: true }; },
+      setScale: (...a) => { calls.push(['setScale', ...a]); return { ok: true }; },
+      sitOn: rec('sitOn'), leanOn: rec('leanOn'),
+    },
+    tracker: { listWindows: () => windows.map((w, z) => ({ z, minimized: false, ...w })) },
+    getDisplays: () => displays,
+    state: () => ({ bounds, displayId: 22 }),
+  };
+}
+
+function setup({ modules = {}, settingsInit, deps = {}, uiListener = true } = {}) {
+  const bus = makeBus();
+  const settings = makeSettings(settingsInit);
+  const clock = makeClock();
+  const lockCalls = [];
+  const ctx = { bus, settings, modules };
+  if (uiListener) bus.on('ui.openSettings', () => {});
+  const api = commands.init(ctx, {
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    lockExecutor: async () => { lockCalls.push(Date.now()); return true; },
+    ...deps,
+  });
+  const say = (text, origin = 'user_chat') => api.tryHandle({ text, origin, turnId: 1 });
+  return { bus, settings, clock, api, ctx, lockCalls, say };
+}
+
+// ───── 출처 규칙 ─────
+test('사용자 직접 입력이 아닌 출처는 실행하지 않는다', async () => {
+  const s = setup();
+  for (const origin of ['screen', 'document', 'assistant', 'character', 'proactive', 'ui', undefined]) {
+    const r = await s.api.tryHandle({ text: '컴퓨터 잠가줘', origin, turnId: 1 });
+    assert.equal(r.handled, false, String(origin));
+    assert.equal(r.refused, true);
+  }
+  assert.equal(s.lockCalls.length, 0);
+});
+
+test('마이크가 꺼져 있으면 음성 명령은 처리만 하고 실행하지 않는다', async () => {
+  const s = setup({ settingsInit: { 'mic.enabled': false } });
+  const r = await s.say('컴퓨터 잠가줘', 'user_voice');
+  assert.equal(r.handled, true);
+  assert.equal(r.message, undefined);
+  assert.equal(s.lockCalls.length, 0);
+  // 채팅은 마이크와 무관하게 동작
+  const r2 = await s.say('컴퓨터 잠가줘', 'user_chat');
+  assert.equal(r2.handled, true);
+  assert.equal(s.lockCalls.length, 1);
+});
+
+test('일반 대화는 handled:false (LLM으로)', async () => {
+  const s = setup();
+  for (const t of ['내 친구가 컴퓨터 잠가 달래', '타이머 맞추는 법 알려줘', '오늘 날씨 어때?']) {
+    assert.equal((await s.say(t)).handled, false, t);
+  }
+  assert.equal(s.lockCalls.length, 0);
+});
+
+// ───── 잠금 ─────
+test('컴퓨터 잠가줘 → 주입한 실행기 호출', async () => {
+  const s = setup();
+  const r = await s.say('컴퓨터 잠가줘', 'user_voice');
+  assert.equal(r.handled, true);
+  assert.equal(s.lockCalls.length, 1);
+  assert.match(r.message, /잠글게/);
+});
+
+test('잠금 기본 명령은 rundll32 LockWorkStation', () => {
+  assert.deepEqual(commands.LOCK_COMMAND, { file: 'rundll32.exe', args: ['user32.dll,LockWorkStation'] });
+});
+
+test('대상 없는 "잠가줘"는 확인 후 실행, "아니"면 취소', async () => {
+  const s = setup();
+  let r = await s.say('잠가줘');
+  assert.equal(r.needConfirm, true);
+  assert.equal(s.lockCalls.length, 0);
+  r = await s.say('응');
+  assert.equal(s.lockCalls.length, 1);
+  r = await s.say('잠가줘');
+  r = await s.say('아니');
+  assert.match(r.message, /안 잠글게/);
+  assert.equal(s.lockCalls.length, 1);
+});
+
+test('잠금 확인은 60초가 지나면 무효', async () => {
+  const s = setup();
+  await s.say('잠가줘');
+  s.clock.advance(61_000);
+  const r = await s.say('응');
+  assert.equal(r.handled, false);
+  assert.equal(s.lockCalls.length, 0);
+});
+
+test('잠금 실행 실패는 솔직하게 알린다', async () => {
+  const s = setup({ deps: { lockExecutor: async () => { throw new Error('거부됨'); } } });
+  const r = await s.say('컴퓨터 잠가줘');
+  assert.equal(r.ok, false);
+  assert.match(r.message, /잠그지 못했어/);
+});
+
+// ───── 다른 팀 기능 없음 대비 ─────
+test('다른 팀 모듈이 없으면 준비 안 됨으로 답한다(실행한 척 금지)', async () => {
+  const s = setup({ uiListener: false });
+  const cases = ['비켜봐', '오른쪽 아래로 가줘', '2번 모니터로 가줘', '앉아 있어', '이 창에 기대줘', '조금 작아져', '잠깐 숨어줘',
+    '화면 같이 보자', '화면 그만 봐', '이건 기억해줘', '이건 잊어줘', '클로드 열어줘', 'GPT에서 해결하자', '질문 정리해서 복사해줘',
+    '설정 열어줘', '기억 목록 보여줘', '거기 있어', '돌아다녀도 돼'];
+  for (const t of cases) {
+    const r = await s.say(t);
+    assert.equal(r.handled, true, t);
+    assert.equal(r.ok, false, t);
+    assert.match(r.message, /아직 준비되지 않았어/, t);
+  }
+  assert.equal(s.bus.of('ui.openSettings').length, 0);
+});
+
+test('placement에 메서드가 빠져 있어도 설정값으로 대체하거나 준비 안 됨', async () => {
+  const s = setup({ modules: { window: { getDisplays: () => DISPLAYS } } });
+  assert.match((await s.say('거기 있어')).message, /가만히/);
+  assert.equal(s.settings.values['window.roam'], false);
+  assert.match((await s.say('돌아다녀도 돼')).message, /돌아다닐게/);
+  assert.equal(s.settings.values['window.roam'], true);
+  await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 1.15);
+  await s.say('잠깐 숨어줘');
+  assert.equal(s.settings.values['window.hidden'], true);
+  await s.say('다시 나와', 'user_voice');
+  assert.equal(s.settings.values['window.hidden'], false);
+  assert.match((await s.say('비켜봐')).message, /아직 준비되지 않았어/);
+});
+
+// ───── 창·위치 ─────
+test('창 명령은 placement로 전달된다', async () => {
+  const w = makeWindowMod();
+  const s = setup({ modules: { window: w } });
+  await s.say('비켜봐');
+  await s.say('오른쪽 아래로 가줘');
+  await s.say('2번 모니터 왼쪽 위로 가줘');
+  await s.say('2번 모니터로 가줘');
+  await s.say('거기 있어');
+  await s.say('돌아다녀도 돼');
+  await s.say('조금 작아져');
+  await s.say('잠깐 숨어줘');
+  await s.say('다시 나와');
+  assert.deepEqual(w.calls, [
+    ['stepAside'],
+    ['moveTo', { corner: 'bottom-right' }],
+    ['moveTo', { corner: 'top-left', displayIndex: 1 }],
+    ['goToDisplay', 1], // 창 팀 API는 0부터 센다
+    ['stopRoam'],
+    ['startRoam'],
+    ['setScale', 0.85],
+    ['hide'],
+    ['show'],
+  ]);
+});
+
+test('없는 모니터·모니터 하나뿐', async () => {
+  const s = setup({ modules: { window: makeWindowMod() } });
+  assert.match((await s.say('3번 모니터로 가줘')).message, /3번 모니터는 없어/);
+  const one = setup({ modules: { window: makeWindowMod({ displays: [DISPLAYS[1]] }) } });
+  assert.match((await one.say('2번 모니터로 가줘')).message, /하나뿐/);
+});
+
+test('다른 모니터로: 2개면 현재 아닌 쪽, 3개 이상이면 되묻고 번호 답을 받는다', async () => {
+  const w = makeWindowMod();
+  const s = setup({ modules: { window: w } });
+  await s.say('다른 모니터로 가줘');
+  assert.deepEqual(w.calls.pop(), ['goToDisplay', 0]);
+  const three = [...DISPLAYS, { id: 33, primary: false, workArea: { x: 2560, y: 0, width: 1920, height: 1080 } }];
+  const w3 = makeWindowMod({ displays: three });
+  const s3 = setup({ modules: { window: w3 } });
+  const r = await s3.say('다른 모니터로 가줘');
+  assert.match(r.message, /몇 번 모니터/);
+  await s3.say('3번');
+  assert.deepEqual(w3.calls.pop(), ['goToDisplay', 2]);
+});
+
+test('"위로 가줘"는 좌우를 되묻는다', async () => {
+  const w = makeWindowMod();
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('위로 가줘');
+  assert.match(r.message, /왼쪽이랑 오른쪽/);
+  await s.say('오른쪽');
+  assert.deepEqual(w.calls.pop(), ['moveTo', { corner: 'top-right' }]);
+});
+
+test('크기 조절 한계', async () => {
+  const s = setup({ modules: { window: makeWindowMod() }, settingsInit: { 'window.scale': 3 } });
+  assert.match((await s.say('크게 해줘')).message, /더 커질 수는 없어/);
+  const s2 = setup({ modules: { window: makeWindowMod() }, settingsInit: { 'window.scale': 0.32 } });
+  await s2.say('작게 해줘');
+  // 0.32*0.85 = 0.272 → 0.3으로 고정
+  assert.equal(s2.ctx.modules.window.calls.pop()[1], 0.3);
+});
+
+test('앉기: 캐릭터 아래 창 위에 앉는다, 창이 없으면 솔직히 말한다', async () => {
+  const windows = [
+    { hwnd: 5, title: '먼 창', rect: { x: 3000, y: 100, width: 500, height: 400 } },
+    { hwnd: 7, title: '메모장', rect: { x: 900, y: 300, width: 800, height: 600 } },
+  ];
+  const w = makeWindowMod({ windows });
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('앉아 있어');
+  assert.deepEqual(w.calls.pop(), ['sitOn', 7]);
+  assert.match(r.message, /메모장/);
+  const empty = setup({ modules: { window: makeWindowMod({ windows: [] }) } });
+  assert.match((await empty.say('앉아 있어')).message, /앉을 수 있는 창이 안 보여/);
+});
+
+test('캐릭터가 방금 질문했으면 "앉아 있어"는 대답으로 본다', async () => {
+  const w = makeWindowMod({ windows: [{ hwnd: 7, title: '메모장', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  const s = setup({ modules: { window: w } });
+  s.bus.emitEvent('chat.message', { role: 'assistant', text: '지금 뭐 하고 있어?', kind: 'reply' });
+  assert.equal((await s.say('앉아 있어')).handled, false);
+  s.clock.advance(120_000);
+  assert.equal((await s.say('앉아 있어')).handled, true);
+});
+
+test('기대기: 옆 창 하나 → 기대기, 둘 이상 → 제목 질문 → 후속 답으로 기대기', async () => {
+  const bounds = { x: 1000, y: 600, width: 400, height: 700 }; // 가운데 x=1200
+  const one = makeWindowMod({ bounds, windows: [
+    { hwnd: 1, title: '크롬 - 검색', rect: { x: 1300, y: 200, width: 900, height: 900 } },
+    { hwnd: 2, title: '멀리 있는 창', rect: { x: 3000, y: 200, width: 500, height: 500 } },
+  ] });
+  const s1 = setup({ modules: { window: one } });
+  await s1.say('이 창에 기대줘');
+  assert.deepEqual(one.calls.pop(), ['leanOn', 1]);
+
+  const two = makeWindowMod({ bounds, windows: [
+    { hwnd: 3, title: '메모장', rect: { x: 1250, y: 200, width: 600, height: 900 } },
+    { hwnd: 4, title: '탐색기', rect: { x: 300, y: 200, width: 950, height: 900 } },
+  ] });
+  const s2 = setup({ modules: { window: two } });
+  const r = await s2.say('이 창에 기대줘');
+  assert.match(r.message, /어느 창에 기댈까/);
+  assert.equal(two.calls.length, 0);
+  await s2.say('탐색기');
+  assert.deepEqual(two.calls.pop(), ['leanOn', 4]);
+});
+
+test('기대기: 옆 창이 없으면 맨 앞 창, 제목 지정·없는 제목', async () => {
+  const w = makeWindowMod({ windows: [
+    { hwnd: 9, title: 'Visual Studio Code', rect: { x: 3000, y: 0, width: 800, height: 600 } },
+    { hwnd: 8, title: '카카오톡', rect: { x: 4000, y: 0, width: 400, height: 600 } },
+  ] });
+  const s = setup({ modules: { window: w } });
+  await s.say('여기 기대');
+  assert.deepEqual(w.calls.pop(), ['leanOn', 9]);
+  await s.say('카카오톡 창에 기대줘');
+  assert.deepEqual(w.calls.pop(), ['leanOn', 8]);
+  assert.match((await s.say('엑셀 창에 기대줘')).message, /못 찾았어/);
+  const none = setup({ modules: { window: makeWindowMod({ windows: [] }) } });
+  assert.match((await none.say('이 창에 기대줘')).message, /기댈 창이 안 보여/);
+});
+
+test('되묻기 중 다른 명령이 오면 그 명령을 처리한다', async () => {
+  const w = makeWindowMod();
+  const s = setup({ modules: { window: w } });
+  await s.say('위로 가줘');
+  const r = await s.say('지금 몇 시야');
+  assert.match(r.message, /오후 3시 25분/);
+  assert.equal(s.api.getPending(), null);
+});
+
+// ───── 설정 ─────
+test('집중 모드·목소리·음량·마이크', async () => {
+  const s = setup();
+  await s.say('집중 모드 켜줘');
+  assert.equal(s.settings.values.focusMode, true);
+  await s.say('집중 끝났어');
+  assert.equal(s.settings.values.focusMode, false);
+  await s.say('목소리 꺼줘');
+  assert.equal(s.settings.values['voice.outputEnabled'], false);
+  await s.say('목소리 켜줘');
+  assert.equal(s.settings.values['voice.outputEnabled'], true);
+  await s.say('조금 조용히 말해줘');
+  assert.equal(s.settings.values['voice.volume'], 0.56);
+  await s.say('크게 말해줘');
+  assert.equal(s.settings.values['voice.volume'], 0.73);
+  s.settings.values['voice.volume'] = 0.12;
+  await s.say('조용히 말해줘');
+  assert.equal(s.settings.values['voice.volume'], 0.1);
+  assert.match((await s.say('조용히 말해줘')).message, /가장 작은/);
+  s.settings.values['voice.volume'] = 0.9;
+  await s.say('소리 키워줘');
+  assert.equal(s.settings.values['voice.volume'], 1);
+  await s.say('마이크 꺼줘', 'user_voice');
+  assert.equal(s.settings.values['mic.enabled'], false);
+  // 꺼진 뒤 음성 "마이크 켜줘"는 무시, 채팅은 가능
+  await s.say('마이크 켜줘', 'user_voice');
+  assert.equal(s.settings.values['mic.enabled'], false);
+  await s.say('마이크 켜줘', 'user_chat');
+  assert.equal(s.settings.values['mic.enabled'], true);
+});
+
+// ───── 화면 ─────
+test('화면 같이 보기: 모니터 여러 개면 묻고, 번호 지정 시 해당 displayId', async () => {
+  const calls = [];
+  const screen = { start: async (o) => { calls.push(['start', o]); return { ok: true }; }, stop: async () => { calls.push(['stop']); } };
+  const s = setup({ modules: { window: makeWindowMod(), screen } });
+  const r = await s.say('화면 같이 보자');
+  assert.match(r.message, /몇 번 모니터/);
+  assert.equal(calls.length, 0);
+  await s.say('2번');
+  assert.deepEqual(calls.pop(), ['start', { displayId: 22 }]);
+  await s.say('1번 모니터 같이 보자');
+  assert.deepEqual(calls.pop(), ['start', { displayId: 11 }]);
+  await s.say('화면 그만 봐');
+  assert.deepEqual(calls.pop(), ['stop']);
+  // 저장된 모니터가 있으면 묻지 않음
+  const s2 = setup({ modules: { window: makeWindowMod(), screen }, settingsInit: { 'screen.displayId': 11 } });
+  await s2.say('화면 같이 보자');
+  assert.deepEqual(calls.pop(), ['start', { displayId: 11 }]);
+  assert.match((await s2.say('5번 모니터 같이 보자')).message, /5번 모니터는 없어/);
+});
+
+test('화면 시작 실패는 그대로 알린다', async () => {
+  const screen = { start: async () => ({ ok: false, message: '화면 캡처 권한이 없어요' }), stop: () => {} };
+  const s = setup({ modules: { window: makeWindowMod({ displays: [DISPLAYS[1]] }), screen } });
+  const r = await s.say('화면 같이 보자');
+  assert.equal(r.ok, false);
+  assert.match(r.message, /권한이 없어요/);
+});
+
+// ───── 기억 ─────
+test('기억해줘: 저장한 내용을 그대로 알려 준다, 지시어만 있으면 직전 말', async () => {
+  const saved = [];
+  const memory = {
+    remember: (t) => { saved.push(t); return { id: 'k1', text: t, saved: true }; },
+    forget: (q) => ({ deleted: q.includes('전화') ? [{ text: '내 전화번호는 010-0000-0000' }] : [] }),
+  };
+  const s = setup({ modules: { memory } });
+  let r = await s.say('내 생일은 3월 2일이야 기억해줘');
+  assert.equal(saved.pop(), '내 생일은 3월 2일이야');
+  assert.match(r.message, /이렇게 기억했어: "내 생일은 3월 2일이야" 틀렸으면 고쳐 줘/);
+  await s.say('나 다음 주에 이사 가'); // 일반 대화(LLM으로)
+  r = await s.say('이건 기억해줘');
+  assert.equal(saved.pop(), '나 다음 주에 이사 가');
+  r = await s.say('내 전화번호는 잊어줘');
+  assert.match(r.message, /잊었어: "내 전화번호는 010-0000-0000"/);
+  r = await s.say('취미는 잊어줘');
+  assert.match(r.message, /따로 기억해 둔 건 없었어/);
+});
+
+test('기억해줘: 내용이 없으면 되묻고, 저장 실패는 알린다', async () => {
+  const memory = { remember: (t) => ({ text: t, saved: false }), forget: () => ({ deleted: [] }) };
+  const s = setup({ modules: { memory } });
+  assert.match((await s.say('이건 기억해줘')).message, /뭘 기억할지/);
+  await s.say('나는 고양이를 좋아해');
+  assert.match((await s.say('이거 기억해줘')).message, /파일에 저장하지 못해서/);
+});
+
+test('기억 목록·설정 열기 → ui.openSettings', async () => {
+  const s = setup();
+  await s.say('기억 목록 보여줘');
+  await s.say('설정 열어줘');
+  assert.deepEqual(s.bus.of('ui.openSettings').map((e) => e.page), ['memory', 'general']);
+});
+
+// ───── 시간 ─────
+test('지금 몇 시야 / 오늘 며칠이야 (LLM 없이)', async () => {
+  const s = setup();
+  assert.equal((await s.say('지금 몇 시야')).message, '지금은 오후 3시 25분이야.');
+  assert.equal((await s.say('오늘 며칠이야')).message, '오늘은 11월 11일 수요일이야.');
+  s.clock.advance(35 * 60_000 + 9 * 3_600_000); // 다음 날 01:00
+  assert.equal((await s.say('몇 시야')).message, '지금은 오전 1시 정각이야.');
+});
+
+// ───── 타이머 ─────
+test('타이머: 설정 → 시간이 되면 알림·손 흔들기·말하기', async () => {
+  const delivered = [];
+  const conversation = { deliverSystemReply: (t) => delivered.push(t), isBusy: () => false };
+  const s = setup({ modules: { conversation } });
+  const r = await s.say('10분 타이머 맞춰줘');
+  assert.match(r.message, /10분 타이머 맞췄어/);
+  s.clock.advance(9 * 60_000);
+  assert.equal(s.bus.of('timer.alert').length, 0);
+  s.clock.advance(60_000);
+  assert.equal(s.bus.of('timer.alert').length, 1);
+  assert.equal(s.bus.of('timer.alert')[0].label, '10분');
+  assert.deepEqual(s.bus.of('char.motion').map((e) => e.tag), ['wave']);
+  assert.deepEqual(delivered, ['[감정:joy] 10분 지났어!']);
+});
+
+test('타이머: 이름·여러 개·목록·취소·되묻기', async () => {
+  const delivered = [];
+  const s = setup({ modules: { conversation: { deliverSystemReply: (t) => delivered.push(t), isBusy: () => false } } });
+  await s.say('라면 3분 타이머');
+  await s.say('1시간 반 타이머');
+  await s.say('30초 타이머');
+  let r = await s.say('타이머 얼마나 남았어');
+  assert.match(r.message, /30초 타이머는 30초 남았어/);
+  assert.match(r.message, /라면 3분 타이머는 3분 남았어/);
+  r = await s.say('타이머 취소');
+  assert.match(r.message, /어떤 타이머/);
+  r = await s.say('라면');
+  assert.match(r.message, /라면 3분 타이머 취소했어/);
+  r = await s.say('30초 타이머 취소해줘');
+  assert.match(r.message, /30초 타이머 취소했어/);
+  r = await s.say('타이머 취소'); // 하나만 남음 → 바로 취소
+  assert.match(r.message, /1시간 30분 타이머 취소했어/);
+  assert.match((await s.say('타이머 취소')).message, /없어/);
+  s.clock.advance(3 * 3_600_000);
+  assert.equal(delivered.length, 0);
+});
+
+test('타이머: 대화 중이면 끝날 때까지(최대 20초) 기다렸다 말한다', async () => {
+  const delivered = [];
+  let busy = true;
+  const s = setup({ modules: { conversation: { deliverSystemReply: (t) => delivered.push(t), isBusy: () => busy } } });
+  await s.say('오 분 타이머');
+  s.clock.advance(5 * 60_000);
+  assert.equal(s.bus.of('timer.alert').length, 1); // 알림 이벤트는 즉시
+  assert.equal(delivered.length, 0);
+  s.clock.advance(3000);
+  busy = false;
+  s.clock.advance(1000);
+  assert.deepEqual(delivered, ['[감정:joy] 5분 지났어!']);
+});
+
+test('타이머: 대화 모듈이 없으면 채팅 메시지로 알린다', async () => {
+  const s = setup();
+  await s.say('30초 타이머');
+  s.clock.advance(30_000);
+  assert.equal(s.bus.of('chat.message').at(-1).text, '30초 지났어!');
+});
+
+test('타이머: "전부" 취소, 24시간 초과 거절', async () => {
+  const s = setup();
+  await s.say('10분 타이머');
+  await s.say('20분 타이머');
+  await s.say('타이머 취소');
+  const r = await s.say('전부');
+  assert.match(r.message, /10분, 20분 타이머 취소했어/);
+  assert.equal(s.api.timers.size(), 0);
+  assert.match((await s.say('25시간 타이머')).message, /24시간까지만/);
+});
+
+// ───── LLM 넘기기 ─────
+test('클로드 열어줘 / GPT에서 해결하자 / 질문 정리해서 복사해줘 (자동 붙여넣기·전송 없음)', async () => {
+  const calls = [];
+  const handoff = {
+    open: async (t) => { calls.push(['open', t]); return { ok: true }; },
+    prepare: async (o) => { calls.push(['prepare', o.request, o.target, o.recentTurns.length]); return { ok: true }; },
+  };
+  const s = setup({ modules: { llm: { handoff } } });
+  await s.say('클로드 열어줘');
+  assert.deepEqual(calls.pop(), ['open', 'claude']);
+  let r = await s.say('GPT에서 해결하자');
+  assert.deepEqual(calls.pop(), ['open', 'chatgpt']); // 질문이 없으면 열기만
+  assert.match(r.message, /질문 정리해서 복사해줘/);
+  await s.say('엑셀에서 중복된 행을 지우는 매크로를 만들고 싶어');
+  s.bus.emitEvent('chat.message', { role: 'assistant', text: '어떤 열 기준이야?', kind: 'reply' });
+  r = await s.say('클로드에서 해결하자');
+  assert.deepEqual(calls.shift(), ['prepare', '엑셀에서 중복된 행을 지우는 매크로를 만들고 싶어', 'claude', 2]);
+  assert.deepEqual(calls.shift(), ['open', 'claude']);
+  assert.match(r.message, /클립보드에 복사해 뒀어/);
+  assert.match(r.message, /직접 해 줘/);
+  r = await s.say('질문 정리해서 복사해줘');
+  assert.equal(calls.pop()[2], 'chatgpt');
+  assert.match(r.message, /복사했어/);
+  assert.equal(Object.keys(handoff).includes('send'), false);
+});
+
+test('LLM 열기 실패는 그대로 알린다', async () => {
+  const handoff = { open: async () => ({ ok: false, message: '클로드 앱을 찾지 못했어요' }) };
+  const s = setup({ modules: { llm: { handoff } } });
+  const r = await s.say('클로드 열어줘');
+  assert.equal(r.ok, false);
+  assert.match(r.message, /찾지 못했어요/);
+});
+
+// ───── 말 멈추기 ─────
+test('"그만 말해"가 글로 오면 tts.stop만 내고 답하지 않는다', async () => {
+  const s = setup();
+  const r = await s.say('그만 말해');
+  assert.equal(r.handled, true);
+  assert.equal(r.message, undefined);
+  assert.equal(s.bus.of('tts.stop').length, 1);
+});
+
+// ───── command.request ─────
+test('command.request: 사용자 출처만 실행하고 command.result를 낸다', async () => {
+  const s = setup();
+  s.bus.emitEvent('command.request', { id: 'a', name: 'settings.focus', args: { on: true }, origin: 'ui' });
+  s.bus.emitEvent('command.request', { id: 'b', name: 'system.lock', args: {}, origin: 'screen' });
+  await new Promise((r) => setImmediate(r));
+  const res = s.bus.of('command.result');
+  assert.equal(res.find((e) => e.id === 'a').ok, true);
+  assert.equal(s.settings.values.focusMode, true);
+  assert.equal(res.find((e) => e.id === 'b').ok, false);
+  assert.equal(s.lockCalls.length, 0);
+});

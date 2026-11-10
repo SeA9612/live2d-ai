@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>먼저 말 걸기·집중 모드</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --muted:#666; --line:#ddd; --accent:#3a6df0; --warn:#b26a00; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --fg:#e8e8e8; --muted:#a0a0a0; --line:#3a3b3f; --accent:#6f95ff; --warn:#f0b24a; --card:#2a2b2f; } }
+  body { margin:0; padding:20px; font:14px/1.6 "Malgun Gothic", sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:18px; margin:0 0 12px; }
+  h2 { font-size:15px; margin:0 0 2px; }
+  p.help { color:var(--muted); margin:0 0 8px; font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+  .slider { display:flex; align-items:center; gap:10px; }
+  .slider input { flex:1; accent-color:var(--accent); }
+  .val { min-width:3.5em; text-align:right; font-weight:bold; }
+  .ticks { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; padding:0 2px; margin-right:4.3em; }
+  .toggle { display:flex; align-items:center; gap:10px; font-weight:bold; }
+  .toggle input { width:20px; height:20px; accent-color:var(--accent); }
+  details summary { cursor:pointer; color:var(--muted); }
+  #note { color:var(--warn); min-height:1.4em; font-size:13px; }
+  .focus-on { outline:2px solid var(--accent); }
+</style>
+</head>
+<body>
+  <h1>먼저 말 걸기 · 집중 모드</h1>
+
+  <div class="card" id="focusCard">
+    <label class="toggle"><input type="checkbox" id="focus"> 집중 모드</label>
+    <p class="help">켜 두면 캐릭터가 먼저 말을 걸거나 화면에 반응하지 않습니다(음성·글 모두). 직접 물어보면 대답합니다.
+      집중 모드는 직접 켜고 끄며, 프로그램이 자동으로 바꾸지 않습니다. "집중 모드 켜줘 / 집중 끝났어"라고 말해도 됩니다.</p>
+  </div>
+
+  <div class="card">
+    <h2>먼저 말 걸기</h2>
+    <p class="help">숫자는 시간이 아니라 적극성입니다. 0이면 먼저 말하지 않습니다. 침묵 길이·최근에 대답했는지·시간대·대화 주제를 보고 가끔 말을 겁니다.</p>
+    <div class="slider"><input type="range" id="proactive" min="0" max="4" step="1" aria-label="먼저 말 걸기"><span class="val" id="proactiveVal"></span></div>
+    <div class="ticks"><span>0</span><span>2.5</span><span>5</span><span>7.5</span><span>10</span></div>
+    <p class="help" id="proactiveDesc"></p>
+  </div>
+
+  <div class="card">
+    <h2>화면 반응량</h2>
+    <p class="help">화면을 함께 볼 때 먼저 감상·질문을 하는 정도입니다. 0이어도 "지금 저거 봤어?"처럼 물으면 대답합니다.</p>
+    <div class="slider"><input type="range" id="react" min="0" max="4" step="1" aria-label="화면 반응량"><span class="val" id="reactVal"></span></div>
+    <div class="ticks"><span>0</span><span>2.5</span><span>5</span><span>7.5</span><span>10</span></div>
+    <p class="help" id="reactDesc"></p>
+  </div>
+
+  <details class="card">
+    <summary>고급 설정</summary>
+    <h2 style="margin-top:10px">대답이 없을 때 한 번 더 확인</h2>
+    <p class="help">먼저 건 말에 대답이 없을 때 "많이 바빠?"처럼 한 번 더 확인하는 정도입니다. 한 번만 확인하고 기다리며, 계속 대답을 요구하지 않습니다.</p>
+    <div class="slider"><span>소극적</span><input type="range" id="followUp" min="0" max="100" step="5" aria-label="추가 확인 정도"><span>적극적</span></div>
+    <p class="help" id="followUpDesc"></p>
+  </details>
+
+  <div id="note"></div>
+<script src="proactive.js"></script>
+</body>
+</html>

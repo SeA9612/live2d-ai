@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>screen-capture</title>
+</head>
+<body>
+<!-- 숨은 캡처 창: 화면을 표시하지 않는다. 축소 프레임만 메인 프로세스 메모리로 보낸다(디스크 저장 없음). -->
+<video id="v" muted playsinline></video>
+<script src="capture.js"></script>
+</body>
+</html>

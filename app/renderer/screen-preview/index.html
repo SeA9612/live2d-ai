@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>함께 보는 화면 — 미리보기</title>
+<style>
+  html, body { margin:0; height:100%; background:#111; color:#ddd; font:13px "Malgun Gothic", sans-serif; overflow:hidden; }
+  video { width:100%; height:100%; object-fit:contain; display:block; }
+  #bar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:10px; align-items:center; padding:4px 8px; background:rgba(0,0,0,.55); }
+  #state { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #dot { width:9px; height:9px; border-radius:50%; background:#777; }
+  #dot.on { background:#e53935; }
+  #obs { position:fixed; left:0; right:0; top:0; padding:4px 8px; background:rgba(0,0,0,.55); display:none; }
+  #obs.show { display:block; }
+</style>
+</head>
+<body>
+  <video id="v" muted playsinline></video>
+  <div id="obs" title="AI가 마지막으로 본 화면 관찰(메모리에만 있음)"></div>
+  <div id="bar"><span id="dot"></span><span id="state">확인 중…</span><span id="fps"></span></div>
+<script src="preview-core.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

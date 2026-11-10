@@ -1,0 +1,612 @@
+'use strict';
+// 카테고리 11 — 간단한 명령. 대화 조율이 사용자 입력마다 tryHandle을 먼저 부른다.
+// LLM은 여기 명령을 실행하지 않는다. 사용자가 직접 말하거나 쓴 문장(origin user_voice/user_chat)만 실행한다.
+// 다른 팀 기능이 아직 없으면 실행한 척하지 않고 "아직 준비되지 않았어"라고 답한다.
+const { execFile } = require('child_process');
+const { parse, normalize, displayNumber } = require('./parser');
+const { createTimers } = require('./timers');
+const { formatDuration, durationToMs, DURATION_SRC } = require('./duration');
+
+const EXEC_ORIGINS = new Set(['user_voice', 'user_chat']);
+const REQUEST_ORIGINS = new Set(['user_voice', 'user_chat', 'ui']); // command.request(버튼 등 구조화 요청)
+const PENDING_TTL_MS = 60_000;
+const RECENT_TTL_MS = 10 * 60_000;
+const QUESTION_WINDOW_MS = 90_000;
+const LOCK_COMMAND = { file: 'rundll32.exe', args: ['user32.dll,LockWorkStation'] };
+
+const YES_RE = /^(?:응|어|엉|웅|그래|그래줘|네|예|넹|ㅇㅇ|좋아|맞아|해줘|잠가|잠가줘|잠궈|잠궈줘|부탁해|ok|오케이|그렇게해|그렇게해줘)$/;
+const NO_RE = /^(?:아니|아니야|아냐|아뇨|아니요|ㄴㄴ|싫어|됐어|괜찮아|안해|하지마|취소|취소해|그만|그만해|아니됐어|안돼|잠그지마)$/;
+const CANCEL_RE = /^(?:취소|취소해|취소해줘|됐어|아니야|아냐|아니|괜찮아|그만|그만해|안해|안할래|됐어요|아니됐어|ㄴㄴ)$/;
+
+function defaultLockExecutor() {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') { reject(new Error('Windows에서만 화면을 잠글 수 있어요')); return; }
+    execFile(LOCK_COMMAND.file, LOCK_COMMAND.args, { windowsHide: true }, (err) => (err ? reject(err) : resolve(true)));
+  });
+}
+
+const ok = (message) => ({ ok: true, message });
+const bad = (message) => ({ ok: false, message: `[감정:regret] ${message}` });
+const notReady = (feature) => ({ ok: false, message: `[감정:regret] ${feature} 기능은 아직 준비되지 않았어.` });
+
+// 다른 팀 함수 결과: undefined | {ok, message} | Promise
+async function relay(res, okMessage) {
+  const r = await res;
+  if (r && r.ok === false) return bad(r.message || '잘 안 됐어.');
+  return ok(okMessage);
+}
+
+function compact(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
+function shortTitle(t) { const s = String(t || '').trim(); return s.length > 24 ? `${s.slice(0, 23)}…` : s; }
+
+function init(ctx, deps = {}) {
+  const { bus, settings } = ctx;
+  const mods = () => ctx.modules || {};
+  const now = deps.now || Date.now;
+  const st = deps.setTimeout || setTimeout;
+  const lockExecutor = deps.lockExecutor || defaultLockExecutor;
+  const pendingTtl = deps.pendingTtlMs || PENDING_TTL_MS;
+
+  let pending = null;           // { kind, data, expiresAt }
+  const recent = [];            // 명령이 아닌 최근 대화 { role, text, ts }
+  let lastAssistant = null;     // { text, ts }
+
+  const names = () => [settings.get('character.name')].filter(Boolean);
+  const winMod = () => mods().window || null;
+  const placement = () => (winMod() && winMod().placement) || null;
+  const tracker = () => (winMod() && winMod().tracker) || null;
+
+  function pushRecent(role, text) {
+    recent.push({ role, text: String(text), ts: now() });
+    while (recent.length > 24) recent.shift();
+  }
+  function lastUserRequest() {
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const r = recent[i];
+      if (now() - r.ts > RECENT_TTL_MS) break;
+      if (r.role === 'user') return r.text;
+    }
+    return null;
+  }
+  function recentTurns() {
+    return recent.filter((r) => now() - r.ts <= RECENT_TTL_MS * 3).slice(-12).map((r) => ({ role: r.role, text: r.text }));
+  }
+
+  if (bus && bus.on) {
+    bus.on('chat.message', (ev) => {
+      if (ev.role !== 'assistant' || !ev.text) return;
+      if (ev.kind === 'command' || ev.kind === 'system') return;
+      lastAssistant = { text: String(ev.text), ts: now() };
+      pushRecent('assistant', ev.text);
+    });
+  }
+
+  // ───── 타이머 ─────
+  const timers = createTimers({
+    now,
+    setTimeout: st,
+    clearTimeout: deps.clearTimeout || clearTimeout,
+    onFire: (t) => {
+      bus.emitEvent('timer.alert', { id: t.id, label: t.text, ms: t.ms });
+      bus.emitEvent('char.motion', { tag: 'wave', priority: 3 });
+      announce(`[감정:joy] ${t.text} 지났어!`);
+    },
+  });
+
+  // 대화 중이면 잠시 기다렸다가 말한다(진행 중 답변을 끊지 않도록, 최대 20초)
+  function announce(text, waited = 0) {
+    const conv = mods().conversation;
+    if (conv && conv.deliverSystemReply) {
+      if (conv.isBusy && conv.isBusy() && waited < 20_000) {
+        st(() => announce(text, waited + 1000), 1000);
+        return;
+      }
+      try { conv.deliverSystemReply(text); return; } catch (err) { console.error('[commands] 알림 전달 실패', err); }
+    }
+    bus.emitEvent('chat.message', { role: 'assistant', text: text.replace(/\[[^\]]*\]/g, '').trim(), kind: 'system' });
+  }
+
+  // ───── 화면·창 정보 ─────
+  function displays() {
+    const w = winMod();
+    if (w && w.getDisplays) { try { return w.getDisplays(); } catch { /* 아래 */ } }
+    const s = mods().screen;
+    if (s && s.listDisplays) { try { return s.listDisplays(); } catch { /* 없음 */ } }
+    return null;
+  }
+  function charRect() {
+    const w = winMod();
+    try { if (w && w.state) return w.state().bounds || null; } catch { /* 없음 */ }
+    return null;
+  }
+  function listWindows() {
+    const t = tracker();
+    if (!t || !t.listWindows) return null;
+    try { return t.listWindows({ includeMinimized: false }).filter((x) => x.rect && !x.minimized); } catch { return null; }
+  }
+
+  // ───── 실행기 ─────
+  const EXEC = {
+    'tts.stop': () => { bus.emitEvent('tts.stop', { reason: 'stop-command' }); return { ok: true, message: null }; },
+
+    'window.stepAside': async () => {
+      const p = placement();
+      if (!p || !p.stepAside) return notReady('자리 옮기기');
+      const r = await p.stepAside();
+      if (r && r.ok === false) return bad(r.message || '비키지 못했어.');
+      return ok(`[동작:nod] ${(r && r.message) || '비켰어.'}`);
+    },
+
+    'window.moveTo': async (args) => {
+      const p = placement();
+      if (!p || !p.moveTo) return notReady('자리 옮기기');
+      if (!args.corner) {
+        setPending('moveSide', { vertical: args.vertical || 'top', display: args.display });
+        return ok('[동작:tilt] 왼쪽이랑 오른쪽 중에 어디로 갈까?');
+      }
+      const opts = { corner: args.corner };
+      if (args.display != null) {
+        const ds = displays();
+        if (!ds) return notReady('모니터 선택');
+        if (args.display < 1 || args.display > ds.length) return bad(`${args.display}번 모니터는 없어. 지금은 ${ds.length}개야.`);
+        opts.displayIndex = args.display - 1;
+      }
+      const label = { 'bottom-right': '오른쪽 아래', 'bottom-left': '왼쪽 아래', 'top-right': '오른쪽 위', 'top-left': '왼쪽 위', center: '가운데' }[args.corner];
+      return relay(p.moveTo(opts), `[동작:nod] ${label}로 갈게.`);
+    },
+
+    'window.goToDisplay': async (args) => {
+      const p = placement();
+      if (!p || !p.goToDisplay) return notReady('모니터 이동');
+      const ds = displays();
+      if (!ds) return notReady('모니터 이동');
+      if (ds.length < 2) return bad('모니터가 하나뿐이라 옮겨 갈 곳이 없어.');
+      let idx = null;
+      if (args.display === 'primary') idx = Math.max(0, ds.findIndex((d) => d.primary));
+      else if (args.display === 'other') {
+        if (ds.length > 2) { setPending('display', { action: 'goToDisplay' }); return ok(`[동작:tilt] 몇 번 모니터로 갈까? 1번부터 ${ds.length}번까지 있어.`); }
+        const st0 = winMod().state ? winMod().state() : null;
+        const curId = st0 && st0.displayId;
+        idx = ds.findIndex((d) => d.id !== curId);
+      } else idx = Number(args.display) - 1;
+      if (!(idx >= 0 && idx < ds.length)) return bad(`${args.display}번 모니터는 없어. 지금은 ${ds.length}개야.`);
+      // 창 팀 placement.goToDisplay는 0부터 세는 번호를 받는다(displays[n])
+      return relay(p.goToDisplay(idx), `[동작:nod] ${idx + 1}번 모니터로 갈게.`);
+    },
+
+    'window.stopRoam': async () => {
+      const p = placement();
+      if (p && p.stopRoam) return relay(p.stopRoam(), '[동작:nod] 알았어, 여기 가만히 있을게.');
+      if (!winMod()) return notReady('돌아다니기');
+      settings.set('window.roam', false);
+      return ok('[동작:nod] 알았어, 여기 가만히 있을게.');
+    },
+
+    'window.startRoam': async () => {
+      const p = placement();
+      if (p && p.startRoam) return relay(p.startRoam(), '[감정:joy] 신난다, 가끔 돌아다닐게.');
+      if (!winMod()) return notReady('돌아다니기');
+      settings.set('window.roam', true);
+      return ok('[감정:joy] 신난다, 가끔 돌아다닐게.');
+    },
+
+    'window.scale': async (args) => {
+      if (!winMod()) return notReady('크기 조절');
+      const cur = Number(settings.get('window.scale')) || 1;
+      const f = args.dir === 'down' ? 0.85 : 1.15;
+      const next = Math.round(Math.min(3, Math.max(0.3, cur * f)) * 100) / 100;
+      if (next === cur) return ok(args.dir === 'down' ? '[동작:tilt] 이보다 더 작아질 수는 없어.' : '[동작:tilt] 이보다 더 커질 수는 없어.');
+      const p = placement();
+      if (p && p.setScale) return relay(p.setScale(next), `[동작:nod] ${args.dir === 'down' ? '조금 작아졌어' : '조금 커졌어'}. (${Math.round(next * 100)}%)`);
+      settings.set('window.scale', next);
+      return ok(`[동작:nod] ${args.dir === 'down' ? '조금 작아졌어' : '조금 커졌어'}. (${Math.round(next * 100)}%)`);
+    },
+
+    'window.hide': async () => {
+      const p = placement();
+      const msg = '[감정:joy] 잠깐 숨을게. "다시 나와"라고 부르면 나올게.';
+      if (p && p.hide) return relay(p.hide(), msg);
+      if (!winMod()) return notReady('숨기');
+      settings.set('window.hidden', true);
+      return ok(msg);
+    },
+
+    'window.show': async () => {
+      const p = placement();
+      const msg = '[감정:joy][동작:wave] 짠, 다시 나왔어!';
+      if (p && p.show) return relay(p.show(), msg);
+      if (!winMod()) return notReady('다시 나오기');
+      settings.set('window.hidden', false);
+      return ok(msg);
+    },
+
+    'window.sit': async () => {
+      const p = placement();
+      if (!p || !p.sitOn) return notReady('앉기');
+      const wins = listWindows();
+      if (!wins) return notReady('창 찾기');
+      const me = charRect();
+      const target = pickSeat(wins, me);
+      if (!target) {
+        if (p.sitFloor) return relay(p.sitFloor(), '[동작:nod] 여기 바닥에 앉아 있을게.');
+        return bad('앉을 수 있는 창이 안 보여. 창이 하나 열려 있으면 그 위에 앉을 수 있어.');
+      }
+      const r = await p.sitOn(target.hwnd);
+      if (r && r.ok === false) return bad(r.message || '앉지 못했어.');
+      return ok(`[동작:nod] "${shortTitle(target.title)}" 창 위에 앉아 있을게.`);
+    },
+
+    'window.lean': async (args) => {
+      const p = placement();
+      if (!p || !p.leanOn) return notReady('기대기');
+      const wins = listWindows();
+      if (!wins) return notReady('창 찾기');
+      if (!wins.length) return bad('기댈 창이 안 보여.');
+      if (args.title) return leanByTitle(args.title, wins);
+      const me = charRect();
+      const near = me ? wins.filter((w) => isNextTo(w.rect, me)) : [];
+      let target = null;
+      if (near.length === 1) target = near[0];
+      else if (near.length === 0) target = wins[0]; // 바로 옆 창이 없으면 맨 앞(사용 중인) 창
+      else {
+        setPending('leanTitle', {});
+        const names2 = near.slice(0, 3).map((w) => `"${shortTitle(w.title)}"`).join(', ');
+        return ok(`[동작:tilt] 어느 창에 기댈까? 창 제목을 말해 줘. (${names2})`);
+      }
+      return leanOn(target);
+    },
+
+    'settings.focus': async (args) => {
+      settings.set('focusMode', !!args.on);
+      return ok(args.on ? '[동작:nod] 집중 모드 켰어. 먼저 말 걸지 않고 조용히 있을게.' : '[감정:joy] 집중 모드 껐어. 수고했어!');
+    },
+
+    'voice.output': async (args) => {
+      settings.set('voice.outputEnabled', !!args.on);
+      return ok(args.on ? '[감정:joy] 목소리 다시 켰어!' : '[동작:nod] 목소리 껐어. 이제 글로만 대답할게.');
+    },
+
+    'voice.volumeDown': async () => adjustVolume(0.7),
+    'voice.volumeUp': async () => adjustVolume(1.3),
+
+    'mic.set': async (args, c) => {
+      if (args.on) {
+        if (c && c.origin === 'user_voice') return ok('[동작:nod] 마이크는 이미 켜져 있어.');
+        settings.set('mic.enabled', true);
+        return ok('[감정:joy] 마이크 켰어. 이제 말로 해도 돼.');
+      }
+      settings.set('mic.enabled', false);
+      const key = settings.get('mic.shortcut');
+      return ok(`[동작:nod] 마이크 껐어. 다시 켜려면 마이크 버튼이나 설정${key ? `, ${key}` : ''}을 써 줘.`);
+    },
+
+    'screen.start': async (args) => {
+      const s = mods().screen;
+      if (!s || !s.start) return notReady('화면 같이 보기');
+      const ds = displays();
+      let displayId;
+      if (args.display != null) {
+        if (!ds) return notReady('모니터 선택');
+        const d = ds[args.display - 1];
+        if (!d) return bad(`${args.display}번 모니터는 없어. 지금은 ${ds.length}개야.`);
+        displayId = d.id;
+      } else if (ds && ds.length > 1) {
+        const saved = settings.get('screen.displayId');
+        if (saved != null && ds.some((d) => d.id === saved)) displayId = saved;
+        else {
+          setPending('display', { action: 'screen' });
+          return ok(`[동작:tilt] 몇 번 모니터를 같이 볼까? 1번부터 ${ds.length}번까지 있어.`);
+        }
+      } else if (ds && ds.length === 1) displayId = ds[0].id;
+      const r = await s.start(displayId != null ? { displayId } : {});
+      if (r && r.ok === false) return bad(r.message || '화면을 보지 못했어.');
+      const idx = ds ? ds.findIndex((d) => d.id === displayId) : -1;
+      return ok(`[감정:joy] 좋아, ${idx >= 0 && ds.length > 1 ? `${idx + 1}번 모니터 ` : ''}화면 같이 볼게!`);
+    },
+
+    'screen.stop': async () => {
+      const s = mods().screen;
+      if (!s || !s.stop) return notReady('화면 같이 보기');
+      return relay(s.stop(), '[동작:nod] 화면 그만 볼게.');
+    },
+
+    'time.now': async () => {
+      const d = new Date(now());
+      const h = d.getHours();
+      const m = d.getMinutes();
+      const ampm = h < 12 ? '오전' : '오후';
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return ok(`지금은 ${ampm} ${h12}시${m ? ` ${m}분` : ' 정각'}이야.`);
+    },
+
+    'time.date': async () => {
+      const d = new Date(now());
+      const day = '일월화수목금토'[d.getDay()];
+      return ok(`오늘은 ${d.getMonth() + 1}월 ${d.getDate()}일 ${day}요일이야.`);
+    },
+
+    'timer.set': async (args) => {
+      if (!(args.ms >= 1000)) return bad('몇 분짜리 타이머로 할지 다시 말해 줘.');
+      try {
+        const t = timers.add(args.ms, args.label);
+        return ok(`[감정:joy][동작:nod] ${t.text} 타이머 맞췄어! 끝나면 알려줄게.`);
+      } catch (err) {
+        return bad(err.message);
+      }
+    },
+
+    'timer.cancel': async (args) => cancelTimers(args),
+
+    'timer.list': async () => {
+      const list = timers.list();
+      if (!list.length) return ok('맞춰 둔 타이머가 없어.');
+      return ok(list.map((t) => `${t.text} 타이머는 ${formatDuration(t.remainingMs)} 남았어.`).join(' '));
+    },
+
+    'system.lock': async () => {
+      try {
+        await lockExecutor();
+        return ok('[동작:wave] 컴퓨터 잠글게. 이따 봐!');
+      } catch (err) {
+        return bad(`화면을 잠그지 못했어. (${err.message})`);
+      }
+    },
+
+    'llm.open': async (args) => {
+      const h = mods().llm && mods().llm.handoff;
+      if (!h || !h.open) return notReady(`${args.name || 'LLM'} 열기`);
+      return relay(h.open(args.target), `[감정:joy] ${args.name} 열었어! 로그인돼 있으면 바로 쓸 수 있어.`);
+    },
+
+    'llm.solve': async (args) => {
+      const h = mods().llm && mods().llm.handoff;
+      if (!h || !h.open) return notReady(`${args.name || 'LLM'} 열기`);
+      const request = lastUserRequest();
+      let copied = false;
+      let copyErr = null;
+      if (request && h.prepare) {
+        try {
+          const pr = await h.prepare({ request, recentTurns: recentTurns(), target: args.target });
+          copied = !(pr && pr.ok === false);
+          if (!copied) copyErr = pr && pr.message;
+        } catch (err) { copyErr = err.message; }
+      }
+      const r = await h.open(args.target);
+      if (r && r.ok === false) return bad(`${args.name}를 열지 못했어. ${r.message || ''}`.trim());
+      if (copied) return ok(`[감정:joy] ${args.name} 열었어! 질문이랑 맥락을 정리해서 클립보드에 복사해 뒀어. 붙여넣고 보내기만 직접 해 줘. 여기서 같이 해결해보자!`);
+      if (copyErr) return ok(`[감정:worry] ${args.name}는 열었는데 질문 복사는 못 했어. (${copyErr})`);
+      return ok(`[감정:joy] ${args.name} 열었어! 뭘 물어볼지 말해 주면 "질문 정리해서 복사해줘"로 정리해 줄게.`);
+    },
+
+    'llm.prepare': async () => {
+      const h = mods().llm && mods().llm.handoff;
+      if (!h || !h.prepare) return notReady('질문 정리·복사');
+      const request = lastUserRequest();
+      if (!request) return bad('정리할 질문이 아직 없어. 먼저 하고 싶은 질문을 말해 줘.');
+      const pr = await h.prepare({ request, recentTurns: recentTurns(), target: settings.get('llm.handoffTarget') });
+      if (pr && pr.ok === false) return bad(`복사하지 못했어. ${pr.message || ''}`.trim());
+      return ok('[동작:nod] 질문이랑 맥락을 정리해서 클립보드에 복사했어. 원하는 곳에 붙여넣어 줘.');
+    },
+
+    'ui.settings': async () => openPage('general', '[동작:nod] 설정 열었어.', '설정 화면'),
+    'memory.list': async () => openPage('memory', '[동작:nod] 기억 목록 열었어. 틀린 건 거기서 고치거나 지울 수 있어.', '기억 관리 화면'),
+
+    'memory.remember': async (args, c) => {
+      const mem = mods().memory;
+      if (!mem || !mem.remember) return notReady('기억');
+      const content = args.content || lastUserRequest();
+      if (!content) return bad('뭘 기억할지 같이 말해 줘. 예: "내 생일은 3월 2일이야, 기억해줘"');
+      let item;
+      try { item = await mem.remember(content, { sourceTurnId: c && c.turnId != null ? c.turnId : null }); } catch (err) { return bad(`기억하지 못했어. (${err.message})`); }
+      const text = (item && item.text) || content;
+      if (item && item.duplicate) return ok(`[동작:nod] 그건 이미 기억하고 있어: "${text}"`);
+      const warn = item && item.saved === false ? ' 다만 지금은 파일에 저장하지 못해서 프로그램을 끄면 사라질 수 있어. 설정에서 저장 위치를 확인해 줘.' : '';
+      return ok(`[감정:joy][동작:nod] 이렇게 기억했어: "${text}" 틀렸으면 고쳐 줘.${warn}`);
+    },
+
+    'memory.forget': async (args) => {
+      const mem = mods().memory;
+      if (!mem || !mem.forget) return notReady('기억 지우기');
+      const query = args.content || lastUserRequest();
+      if (!query) return bad('뭘 잊을지 같이 말해 줘. 예: "내 전화번호는 잊어줘"');
+      let r;
+      try { r = await mem.forget(query); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
+      const deleted = (r && r.deleted) || [];
+      if (deleted.length) {
+        const list = deleted.slice(0, 3).map((d) => `"${d.text}"`).join(', ');
+        return ok(`[동작:nod] 잊었어: ${list}${deleted.length > 3 ? ` 외 ${deleted.length - 3}개` : ''}. 앞으로 "${query}" 관련 지난 대화도 쓰지 않을게.`);
+      }
+      return ok(`[동작:nod] 따로 기억해 둔 건 없었어. 대신 "${query}" 관련 지난 대화는 앞으로 쓰지 않을게.`);
+    },
+  };
+
+  function openPage(page, msg, feature) {
+    if (!bus.listenerCount || bus.listenerCount('ui.openSettings') === 0) return notReady(feature);
+    bus.emitEvent('ui.openSettings', { page });
+    return ok(msg);
+  }
+
+  function adjustVolume(f) {
+    const cur = Number(settings.get('voice.volume'));
+    const base = Number.isFinite(cur) ? cur : 0.8;
+    const next = Math.round(Math.min(1, Math.max(0.1, base * f)) * 100) / 100;
+    const off = settings.get('voice.outputEnabled') === false ? ' (지금은 목소리가 꺼져 있어.)' : '';
+    if (next === base) return ok(`${f < 1 ? '이미 가장 작은 소리야.' : '이미 가장 큰 소리야.'}${off}`);
+    settings.set('voice.volume', next);
+    return ok(`[동작:nod] ${f < 1 ? '조금 조용히' : '조금 크게'} 말할게. (음량 ${Math.round(next * 100)}%)${off}`);
+  }
+
+  function cancelTimers(args) {
+    const list = timers.list();
+    if (!list.length) return ok('맞춰 둔 타이머가 없어.');
+    let hits;
+    if (args.all) hits = list;
+    else if (args.ms != null || args.label) hits = timers.find({ ms: args.ms, label: args.label });
+    else if (list.length === 1) hits = list;
+    else {
+      setPending('timerCancel', {});
+      return ok(`[동작:tilt] 어떤 타이머를 취소할까? ${list.map((t) => t.text).join(', ')} 중에 말해 줘. 다 취소하려면 "전부"라고 해 줘.`);
+    }
+    if (!hits.length) return bad('그런 타이머는 없어.');
+    for (const t of hits) timers.cancel(t.id);
+    return ok(`[동작:nod] ${hits.map((t) => t.text).join(', ')} 타이머 취소했어.`);
+  }
+
+  // 캐릭터 아래(가로로 겹치는) 창 중 가장 앞의 것, 없으면 가로로 가장 가까운 창
+  function pickSeat(wins, me) {
+    if (!wins.length) return null;
+    if (!me) return null;
+    const cx = me.x + me.width / 2;
+    const over = wins.filter((w) => w.rect.x <= cx && cx <= w.rect.x + w.rect.width).sort((a, b) => (a.z || 0) - (b.z || 0));
+    if (over.length) return over[0];
+    const dist = (w) => Math.min(Math.abs(w.rect.x - cx), Math.abs(w.rect.x + w.rect.width - cx));
+    return [...wins].sort((a, b) => dist(a) - dist(b))[0];
+  }
+
+  // 캐릭터 가운데가 창의 왼쪽·오른쪽 가장자리 근처(캐릭터 폭의 0.75배 안)이고 세로로 겹치면 "옆에 있음"
+  function isNextTo(r, me) {
+    const cx = me.x + me.width / 2;
+    const reach = me.width * 0.75;
+    const vOverlap = Math.min(r.y + r.height, me.y + me.height) - Math.max(r.y, me.y) > 0;
+    const nearEdge = Math.abs(cx - r.x) <= reach || Math.abs(cx - (r.x + r.width)) <= reach;
+    return vOverlap && nearEdge;
+  }
+
+  async function leanOn(w) {
+    const r = await placement().leanOn(w.hwnd);
+    if (r && r.ok === false) return bad(r.message || '기대지 못했어.');
+    return ok(`[동작:nod] "${shortTitle(w.title)}" 창에 기댈게.`);
+  }
+
+  function leanByTitle(title, wins) {
+    const q = compact(title);
+    const hits = wins.filter((w) => compact(w.title).includes(q));
+    if (hits.length === 1) return leanOn(hits[0]);
+    if (!hits.length) return bad(`"${title}" 제목의 창을 못 찾았어.`);
+    setPending('leanTitle', {});
+    return ok(`[동작:tilt] "${title}" 창이 여러 개야. 어느 거야? (${hits.slice(0, 3).map((w) => `"${shortTitle(w.title)}"`).join(', ')})`);
+  }
+
+  // ───── 되묻기(짧은 후속 답변 처리) ─────
+  function setPending(kind, data) { pending = { kind, data, expiresAt: now() + pendingTtl }; }
+
+  async function handlePending(text, n, parsed) {
+    const p = pending;
+    pending = null;
+    const c = n.compactAll;
+    if (p.kind === 'lockConfirm') {
+      if (YES_RE.test(c) || (parsed && parsed.intent === 'system.lock')) return EXEC['system.lock']();
+      if (NO_RE.test(c)) return ok('[동작:nod] 알았어, 안 잠글게.');
+      return null;
+    }
+    if (parsed) return null; // 다른 명령이 오면 되묻기는 접고 그 명령을 처리
+    if (CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 안 할게.');
+    if (p.kind === 'display') {
+      const m = c.match(/^(?:(\d|[일이삼사오육칠팔구]|첫|한|하나|두|둘|세|셋|네|넷|다섯)(?:번|번째)?(?:모니터|화면|디스플레이)?(?:으로|로|요|이요|을|를)?(?:가|가줘|봐|봐줘|보자)?)$/);
+      const num = m && displayNumber(m[1]);
+      if (!num) return null;
+      if (p.data.action === 'screen') return EXEC['screen.start']({ display: num });
+      return EXEC['window.goToDisplay']({ display: num });
+    }
+    if (p.kind === 'moveSide') {
+      const h = /오른|우측/.test(c) ? 'right' : (/왼|좌측/.test(c) ? 'left' : null);
+      if (!h || c.length > 12) return null;
+      return EXEC['window.moveTo']({ corner: `${p.data.vertical}-${h}`, display: p.data.display });
+    }
+    if (p.kind === 'leanTitle') {
+      if (c.length > 40) return null;
+      const wins = listWindows();
+      if (!wins) return notReady('창 찾기');
+      const title = n.raw.replace(/\s*(?:창|창문)?(?:이야|요|에|에다|에 기대줘|말이야)?[.!?]*$/, '').trim();
+      if (!title) return null;
+      return leanByTitle(title, wins);
+    }
+    if (p.kind === 'timerCancel') {
+      if (/^(?:전부|다|모두|전체|다취소|전부취소|모두취소)(?:해|해줘|요)?$/.test(c)) return cancelTimers({ all: true });
+      const dm = c.match(new RegExp(`^(${DURATION_SRC})`));
+      if (dm) return cancelTimers({ ms: durationToMs(dm[1]) });
+      const label = c.replace(/(?:짜리|타이머|요|취소|취소해|취소해줘)+$/, '');
+      if (label && label.length <= 12) return cancelTimers({ label });
+      return null;
+    }
+    return null;
+  }
+
+  // "앉아 있어"처럼 상태 대답과 모양이 같은 명령: 캐릭터가 방금 질문했다면 대답으로 본다
+  function looksLikeAnswer(parsed) {
+    if (!['window.sit', 'window.stopRoam', 'window.hide'].includes(parsed.intent)) return false;
+    if (!/있어(?:요)?$/.test(parsed.norm.core)) return false;
+    return Boolean(lastAssistant && now() - lastAssistant.ts < QUESTION_WINDOW_MS && /\?\s*$/.test(lastAssistant.text.trim()));
+  }
+
+  async function execute(intent, args, c = {}) {
+    const fn = EXEC[intent];
+    if (!fn) return { ok: false, message: '[감정:regret] 그런 명령은 몰라.' };
+    try {
+      return await fn(args || {}, c);
+    } catch (err) {
+      console.error(`[commands] ${intent} 실패`, err);
+      return bad(`그건 처리하지 못했어. (${err.message})`);
+    }
+  }
+
+  function done(r) {
+    return r.message ? { handled: true, ok: r.ok, message: r.message } : { handled: true, ok: r.ok };
+  }
+
+  // ───── 대화 조율이 부르는 입구 ─────
+  async function tryHandle({ text, origin, turnId } = {}) {
+    if (!EXEC_ORIGINS.has(origin)) return { handled: false, refused: true, reason: 'origin' };
+    if (origin === 'user_voice' && settings.get('mic.enabled') === false) return { handled: true, ignored: 'mic-off' };
+    const n = normalize(text, { names: names() });
+    if (!n.core) return { handled: false };
+
+    const parsed = parse(text, { names: names(), memoryParser: mods().memory && mods().memory.parseMemoryIntent });
+
+    if (pending && now() > pending.expiresAt) pending = null;
+    if (pending) {
+      const r = await handlePending(text, n, parsed);
+      if (r) return done(r);
+    }
+
+    if (!parsed || looksLikeAnswer(parsed)) {
+      pushRecent('user', n.raw);
+      return { handled: false };
+    }
+    bus.emitEvent('command.executed', { intent: parsed.intent, origin, turnId });
+    if (parsed.needConfirm) {
+      setPending('lockConfirm', {});
+      return { handled: true, ok: true, needConfirm: true, message: '[동작:tilt] 컴퓨터 화면을 잠글까? "응"이라고 하면 잠글게.' };
+    }
+    const r = await execute(parsed.intent, parsed.args, { origin, turnId, text: n.raw });
+    return done(r);
+  }
+
+  // 구조화된 명령 요청(설정 화면 버튼 등). 연결 규칙 §3 command.request/command.result
+  if (bus && bus.on) {
+    bus.on('command.request', async (ev) => {
+      const id = ev.id;
+      if (!REQUEST_ORIGINS.has(ev.origin)) {
+        bus.emitEvent('command.result', { id, ok: false, message: '사용자가 직접 요청한 명령만 실행할 수 있어요.' });
+        return;
+      }
+      if (ev.origin === 'user_voice' && settings.get('mic.enabled') === false) {
+        bus.emitEvent('command.result', { id, ok: false, message: '마이크가 꺼져 있어 음성 명령을 실행하지 않았어요.' });
+        return;
+      }
+      const r = await execute(ev.name, ev.args, { origin: ev.origin });
+      bus.emitEvent('command.result', { id, ok: r.ok, message: r.message ? r.message.replace(/\[[^\]]*\]/g, '').trim() : '' });
+    });
+  }
+
+  return {
+    tryHandle,
+    parse: (text) => parse(text, { names: names(), memoryParser: mods().memory && mods().memory.parseMemoryIntent }),
+    execute,
+    timers,
+    intents: Object.keys(EXEC),
+    getPending: () => (pending ? { kind: pending.kind, expiresAt: pending.expiresAt } : null),
+  };
+}
+
+module.exports = { init, LOCK_COMMAND, defaultLockExecutor };

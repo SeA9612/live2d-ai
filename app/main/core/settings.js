@@ -12,7 +12,7 @@ const DEFAULTS = {
   'mic.deviceId': 'default',
   'mic.shortcut': 'Ctrl+Alt+M',
   'voice.outputEnabled': true,
-  'voice.engine': 'sapi',
+  'voice.engine': 'winrt_onecore',
   'voice.voiceId': '',
   'voice.volume': 0.8,
   'voice.rate': 1.0,
@@ -31,6 +31,10 @@ const DEFAULTS = {
   // Codex 주간 사용량이 높아(2026-11-11 측정 93%) 기본 대화는 Claude 구독으로 시작한다.
   'llm.chatProvider': 'claude',
   'llm.screenProvider': 'claude',
+  'llm.claudeModel': 'haiku',
+  'llm.codexModel': 'gpt-6-luna',
+  'llm.codexEffort': 'low',
+  'llm.handoffApps': null,
   'llm.allowedProviders': ['codex', 'claude'],
   'llm.handoffTarget': 'chatgpt',
   'parts.appearance': 'hiyori_pro',
@@ -45,6 +49,11 @@ const VALIDATORS = {
   'voice.volume': (v) => typeof v === 'number' && v >= 0 && v <= 1,
   'voice.rate': (v) => typeof v === 'number' && v >= 0.5 && v <= 2,
   'window.scale': (v) => typeof v === 'number' && v >= 0.3 && v <= 3,
+  'llm.chatProvider': (v) => v === 'claude' || v === 'codex',
+  'llm.screenProvider': (v) => v === 'claude' || v === 'codex',
+  'llm.allowedProviders': (v) => Array.isArray(v) && v.length > 0 && v.every((p) => p === 'claude' || p === 'codex'),
+  'llm.handoffTarget': (v) => v === 'chatgpt' || v === 'claude',
+  'llm.codexEffort': (v) => ['minimal', 'low', 'medium'].includes(v), // 높은 단계는 사용량이 커서 제외
 };
 
 let values = null;

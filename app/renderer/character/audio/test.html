@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- 음성 팀 자체 시험용 화면(캐릭터 모델 없이 마이크·재생·입 모양 신호 확인). 실제 앱에서는 쓰지 않는다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'">
+<title>음성 시험</title>
+<style>
+  body { font-family: "Malgun Gothic", sans-serif; font-size: 14px; margin: 16px; }
+  .bar { height: 14px; background: #ddd; border-radius: 7px; overflow: hidden; margin: 4px 0 10px; }
+  .bar > div { height: 100%; width: 0; background: #c2410c; transition: width 50ms linear; }
+  #log { height: 260px; overflow: auto; background: #f5f5f5; padding: 8px; font-size: 12px; white-space: pre-wrap; }
+  button { margin-right: 6px; }
+</style>
+</head>
+<body>
+  <h3>음성 시험</h3>
+  <div>상태: <span id="state">-</span></div>
+  <div>마이크 레벨</div><div class="bar"><div id="mic"></div></div>
+  <div>입 모양(lipsync)</div><div class="bar"><div id="lip"></div></div>
+  <p>
+    <button id="toggle">마이크 켜기/끄기</button>
+    <button id="speak">미리듣기 재생</button>
+    <button id="stop">말 멈추기</button>
+  </p>
+  <div id="log"></div>
+  <script src="voice-client.js"></script>
+  <script src="test.js"></script>
+</body>
+</html>

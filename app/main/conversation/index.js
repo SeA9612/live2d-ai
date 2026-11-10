@@ -4,6 +4,8 @@
 const { parseReply, toSpeech, TAG_GUIDE } = require('./reply');
 
 const LLM_TIMEOUT_MS = 60_000;
+// "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문
+const SCREEN_QUESTION = /(저거|이거|그거|방금|화면|봤어|봤니|봐\s*봐|보여|보이|뭐였)/;
 const DONE_HOLD_MS = 1_500;
 
 function init(ctx) {
@@ -65,7 +67,20 @@ function init(ctx) {
     finishTurn(ev.turnId);
   });
 
+  // 타이머 알림 같은 시스템 답변: 대화 중이면 끝난 뒤에 말한다(진행 중인 답변을 끊지 않음).
+  const pendingSystem = [];
+  function flushSystem() {
+    if (inflight || speaking || !pendingSystem.length) return;
+    const text = pendingSystem.shift();
+    deliver(bus.newTurn(), text, { source: 'system', kind: 'system' });
+  }
+  function deliverSystemReply(text) {
+    pendingSystem.push(text);
+    flushSystem();
+  }
+
   function finishTurn(turnId) {
+    setTimeout(flushSystem, 0);
     if (bus.isStale(turnId)) return;
     setState('done', turnId);
     setTimeout(() => {
@@ -236,17 +251,23 @@ function init(ctx) {
       }
     }
 
-    // 2) LLM 대화
+    // 2) LLM 대화. 화면 공유 중 화면에 관한 질문이면 지금 화면(+변화 직전 화면)을 함께 보낸다.
     setState('thinking', turnId);
     try {
-      const raw = await askLLM(turnId, { userText: text });
+      let images;
+      const screen = mods().screen;
+      if (screen && screen.isActive && screen.isActive() && SCREEN_QUESTION.test(text)) {
+        try { images = await screen.captureForQuestion(); } catch { images = undefined; }
+        if (bus.isStale(turnId)) return;
+      }
+      const raw = await askLLM(turnId, { userText: text, images: images && images.length ? images : undefined });
       deliver(turnId, raw, { source });
     } catch (err) {
       if (err.kind === 'cancelled' || bus.isStale(turnId)) return;
       setState('error', turnId);
       chat('system', errorMessage(err));
       bus.emitEvent('llm.status', { error: err.kind || 'unknown', message: err.message });
-      setTimeout(() => { if (!bus.isStale(turnId)) setState('idle', turnId); }, DONE_HOLD_MS);
+      setTimeout(() => { if (!bus.isStale(turnId)) setState('idle', turnId); flushSystem(); }, DONE_HOLD_MS);
     }
   }
 
@@ -254,7 +275,9 @@ function init(ctx) {
   // kind: 'proactive' | 'screen' | 'followup'
   async function speakSpontaneous({ kind, instruction, images }) {
     if (inflight || speaking) return { spoken: false, reason: 'busy' };
-    const voiceOnly = !settings.get('focusMode');
+    // 집중 모드: 먼저 하는 발화는 LLM을 부르지도 않는다(사용량 절약).
+    if (settings.get('focusMode')) return { spoken: false, reason: 'focus' };
+    const voiceOnly = true;
     const turnId = bus.newTurn();
     setState('thinking', turnId);
     try {
@@ -319,7 +342,7 @@ function init(ctx) {
   const api = {
     handleUserInput,
     speakSpontaneous,
-    deliverSystemReply: (text) => deliver(bus.newTurn(), text, { source: 'system', kind: 'system' }),
+    deliverSystemReply,
     buildSystem,
     isBusy: () => Boolean(inflight || speaking),
     lastUserAt: () => lastUserAt,
