@@ -24,8 +24,20 @@ const GENERIC = new Set([
   '좋아해', '싫어해', '음식', '취미', '오늘', '내일', '어제', '지금', '예전', '요즘', '비밀번호', '비밀', '힌트', '진짜', '정말',
   '우리', '나의', '저의', '내가', '제가', '이야기', '사는', '살아', '있어', '있는', '했어', '하는', '이야', '이에요', '입니다',
 ]);
-// 값 낱말 끝에 붙는 흔한 어미(조사 떼기에서 빠지는 것). 뗀 형태도 값으로 본다.
-const VALUE_ENDINGS = ['이에요', '예요', '이고', '이야', '이라', '라고', '인데', '는데', '고', '야', '요', '라', '지'];
+// 잊어줘에서 정보 종류를 가리키는 말 → 기억 원문에 대신 쓰이는 말(지울 장기 기억 고르기에만 사용)
+const TERM_ALIASES = {
+  주소: ['집', '사는곳', '사는데', '동네', '살아'],
+  집주소: ['집', '사는곳', '동네'],
+  전화번호: ['번호', '전화', '폰', '연락처', '휴대폰'],
+  번호: ['전화', '폰', '연락처'],
+  연락처: ['번호', '전화', '폰', '이메일', '메일'],
+  이메일: ['메일'],
+  메일: ['이메일'],
+  생일: ['태어난', '생년월일'],
+  나이: ['살이야', '살이에요', '년생'],
+};
+// 값으로 보지 않는 기능어(서술·연결 낱말 등)
+const STOP_VALUE = new Set(['내', '나', '제', '저', '너', '그', '이', '저것', '그것', '이것', '그거', '이거', '것', '거', '좀', '꼭', '다', '진짜', '정말', '아주', '너무', '제일', '가장', '그리고', '근데', '있어', '없어', '했어', '해', '하는', '좋아', '좋아해', '싫어해']);
 const BACKUP_KEEP = 7;
 const SUMMARY_CHUNK = 20; // 이만큼 쌓이면 요약
 const SUMMARY_KEEP_RECENT = 10; // 최근 차례는 요약하지 않고 원문으로 둔다
@@ -342,9 +354,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
       if (!w) continue;
       let hs = wordMemo.get(w);
       if (!hs) {
-        const s1 = text.stripParticle(w);
-        const s2 = text.stripParticle(s1);
-        hs = [...new Set([w, s1, s2])].map(tokHash);
+        hs = [...text.koreanStems(w)].map(tokHash); // 조사·계사·어미를 뗀 모든 어간
         if (wordMemo.size < 200000) wordMemo.set(w, hs);
       }
       for (const h of hs) out.add(h);
@@ -427,43 +437,53 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     return role === 'assistant' && quoteHit(t, key, obj, f);
   }
 
-  // 지운 장기 기억에서 고유 값 낱말을 뽑는다(③). query 핵심어·흔한 낱말(GENERIC)·짧은 낱말·숫자는 뺀다
-  // (숫자는 ②가 맡음). 잊기 이전 기록의 15% 넘게(10건 이상) 나오는 낱말도 흔한 말로 보고 뺀다.
-  // 이메일은 구성 낱말이 모두 함께 나올 때만 가린다. 해시만 저장하고 낱말 원문은 남기지 않는다.
-  function deriveValueGroups(hit, queryTerms, at) {
-    const q = new Set(queryTerms.map((x) => text.compact(x)));
+  // 지운 장기 기억에서 고유 값 낱말을 뽑는다(③, M-01).
+  // 값 자리: 마지막 화제 낱말(…은/는/이/가) 뒤부터 서술 낱말(…이야/야/예요/이에요/입니다/이다/이고/라고 등)까지.
+  //   "동생 이름은 민준이야" → 민준, "우리 집은 마포구 망원동이야" → 마포구·망원동, "고양이 이름은 나비예요" → 나비,
+  //   "좋아하는 색은 파랑"(서술 낱말 없음) → 파랑. 화제 낱말이 없거나 값 자리가 비면 문장 전체 낱말을 본다.
+  // 각 낱말은 조사·계사·어미를 뗀 모든 어간(받침 뒤 '이'·'아' 포함, text.koreanStems)을 값으로 둔다.
+  // 빼는 것: query 핵심어(어간 포함), 흔한 낱말 목록(GENERIC)·불용어, 숫자(②가 맡음), 한글 1글자·영문 2글자 이하.
+  // 기록에 자주 나온 값이라도 뺀다(빈도로 거르지 않음). 이메일은 구성 낱말이 모두 함께 나올 때만 가린다.
+  // 해시만 저장하고 낱말 원문은 남기지 않는다.
+  function deriveValueGroups(hit, queryTerms) {
+    const q = new Set();
+    for (const x of queryTerms) for (const st of text.koreanStems(text.compact(x))) q.add(st);
     const groups = new Map();
+    const skip = (c) => !c || q.has(c) || GENERIC.has(c) || STOP_VALUE.has(c) || /\d/.test(c)
+      || (/^[a-z]+$/.test(c) ? c.length < 3 : c.length < 2);
     for (const i of hit) {
-      const emailParts = new Set();
-      for (const m of String(i.text).match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []) {
-        const parts = text.normalize(m).split(' ').filter((p) => p.length >= 2);
-        for (const p of parts) emailParts.add(p);
+      let body = String(i.text);
+      for (const m of body.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []) {
+        const parts = text.normalize(m).split(' ').filter((x) => x.length >= 2);
         if (parts.length) groups.set(`@${parts.join(' ')}`, parts.map(tokHash));
+        body = body.replace(m, ' ');
       }
-      for (const term of text.keyTerms(i.text)) {
-        const base = text.compact(term);
-        if (!base || emailParts.has(base)) continue; // 이메일 조각은 묶음으로만 가린다
-        // "초코고"·"초코야"처럼 어미가 붙은 값은 어미를 뗀 형태도 따로 본다(어느 한 형태만 나와도 가림).
-        const forms = new Set([base]);
-        for (const e of VALUE_ENDINGS) if (base.endsWith(e) && base.length - e.length >= 2) forms.add(base.slice(0, -e.length));
-        for (const c of forms) {
-          if (q.has(c) || GENERIC.has(c) || /\d/.test(c)) continue;
-          if (/^[a-z]+$/.test(c) ? c.length < 3 : c.length < 2) continue;
-          groups.set(c, [tokHash(c)]);
-        }
+      const words = text.normalize(body).split(' ').filter(Boolean);
+      const isTopic = (w) => w.length >= 2 && /[은는이가]$/.test(w);
+      let region = null;
+      for (let p = 0; p < words.length && !region; p++) {
+        if (!text.endsWithCopula(words[p])) continue;
+        for (let k = p - 1; k >= 0; k--) if (isTopic(words[k])) { region = words.slice(k + 1, p + 1); break; }
       }
-    }
-    const before = records.filter((r) => r.ts <= at);
-    const out = [];
-    for (const [name, g] of groups) {
-      if (g.length === 1 && !name.startsWith('@')) {
+      if (!region) {
+        let k = -1;
+        for (let j = words.length - 2; j >= 0; j--) if (isTopic(words[j])) { k = j; break; }
+        if (k >= 0) region = words.slice(k + 1);
+      }
+      const collect = (ws) => {
         let n = 0;
-        for (const r of before) if (tokensOf(`rec:${r.id}`, r).has(g[0])) n++;
-        if (n >= 10 && n > before.length * 0.15) continue;
-      }
-      out.push(g);
+        for (const w of ws) {
+          const st = [...text.koreanStems(w)];
+          // 어간 하나라도 흔한 낱말·질의어면 그 낱말 전체를 뺀다("강아지"→"강아" 같은 잘못 뗀 어간 방지)
+          if (st.some((c) => q.has(c) || GENERIC.has(c) || STOP_VALUE.has(c))) continue;
+          for (const c of st) if (!skip(c)) { groups.set(c, [tokHash(c)]); n++; }
+        }
+        return n;
+      };
+      // 값 자리가 없거나(화제 낱말 없음) 숫자 아닌 값을 하나도 못 찾으면 문장 전체 낱말을 본다.
+      if (!region || (!collect(region) && !region.some((w) => /\d/.test(w)))) collect(words);
     }
-    return out;
+    return [...groups.values()];
   }
 
   function recordForgotten(r) {
@@ -750,8 +770,15 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     if (!q) throw new Error('무엇을 잊을지 알려주세요');
     const terms = text.keyTerms(q);
     if (!terms.length) throw new Error('잊을 내용을 알아들을 수 없습니다');
-    const probe = { terms, phrases: [] };
-    const hit = items.filter((i) => tombMatches(probe, i.text));
+    // 지울 장기 기억 고르기: query 핵심어가 모두 들어 있는 항목. 핵심어가 "주소"·"전화번호"처럼 정보 종류를
+    // 가리키면 기억 원문에 흔히 쓰이는 다른 말("우리 집은 …", "폰 번호는 …")도 같은 뜻으로 본다.
+    const hit = items.filter((i) => {
+      const c = text.compact(i.text);
+      return terms.every((x) => {
+        const k = text.compact(x);
+        return c.includes(k) || (TERM_ALIASES[k] || []).some((a) => c.includes(a));
+      });
+    });
     // 지운 장기 기억의 구체적 값(날짜·번호 등)도 원문에서 가린다. 원문 전체는 남기지 않는다.
     const phrases = [];
     for (const i of hit) for (const p of text.numberPhrases(i.text)) if (!phrases.includes(p)) phrases.push(p);
@@ -759,7 +786,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const itemHashes = hit.map((i) => ({ ...textHash(i.text), k: text.keyTerms(i.text).map((x) => tokHash(text.compact(x))) }));
     const at = now();
     // valueGroups: 지운 장기 기억의 고유 값(예: 강아지 이름 "초코")을 담은 잊기 이전 기록도 가린다(N-01).
-    const valueGroups = deriveValueGroups(hit, terms, at);
+    const valueGroups = deriveValueGroups(hit, terms);
     const tomb = { id: newId('f'), query: q, terms, phrases, valueGroups, itemHashes, createdAt: at, deletedCount: hit.length };
     tombs.push(tomb);
     const hitIds = new Set(hit.map((i) => i.id));

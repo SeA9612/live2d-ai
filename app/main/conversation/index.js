@@ -324,10 +324,14 @@ function init(ctx) {
   const ENGAGED_MIN_SCORE = 0.3;
   let lastQualifiedAt = 0;
   function shouldAnswerVoice(ev) {
-    if (ev.addressed) return 'addressed';
+    // 이름을 불렀을 때만 '부름'으로 본다. 음성 쪽의 '말한 직후'·'재생 중' 표시는 시간만 보고 붙으므로
+    // 원거리 소리도 해당될 수 있다(M-02) → 아래 '대화 중'과 같은 조건(점수·명령 제외)으로 다룬다.
+    const byName = ev.addressedBy ? ev.addressedBy === 'name' : Boolean(ev.addressed);
+    if (byName) return 'addressed';
     if (ev.nearField === true) return 'nearField';
     if (ev.nearField === undefined) return 'nearField-unknown'; // 음성 쪽 판정이 없으면 예전처럼 답한다
-    const engaged = lastQualifiedAt && Date.now() - lastQualifiedAt < ENGAGED_MS;
+    const followTiming = ev.addressedBy === 'followup' || ev.addressedBy === 'during-tts';
+    const engaged = followTiming || (lastQualifiedAt && Date.now() - lastQualifiedAt < ENGAGED_MS);
     const score = typeof ev.nearFieldScore === 'number' ? ev.nearFieldScore : 1;
     if (engaged && score >= ENGAGED_MIN_SCORE) {
       // 대화 중이어도 원거리 소리가 명령이면 실행하지 않는다.

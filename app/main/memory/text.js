@@ -27,6 +27,55 @@ function compact(text) {
   return normalize(text).replace(/\s/g, '');
 }
 
+// ---------- 값 낱말 어간 (잊어줘 값 가리기용) ----------
+// 받침 여부: 한글 음절의 종성이 있으면 true
+function hasBatchim(ch) {
+  const c = String(ch || '').charCodeAt(0) - 0xac00;
+  return c >= 0 && c < 11172 && c % 28 !== 0;
+}
+
+// 서술(계사·어미) 꼴: "민준이야", "나비예요", "망원동이다", "초코고", "부산이래" 등. 긴 것부터.
+const COPULA = [
+  '이었어요', '이었어', '이었다', '이에요', '이예요', '이랍니다', '입니다', '이라고', '이라서', '이래요',
+  '였어요', '였어', '였다', '예요', '에요', '라고', '라서', '이래', '래요', '이야', '이다', '이고', '이라', '이지', '이죠', '이네',
+  '래', '야', '다', '고', '라', '지', '죠', '네', '임',
+];
+// 조사(받침에 따라 바뀌는 꼴 포함). '이'(주격·받침 뒤 덧붙는 이)와 '아'(부름)는 받침 뒤에서만 뗀다.
+const JOSA = [
+  '에게서', '한테서', '으로는', '에서는', '이랑은', '이한테', '이에게', '이처럼', '이보다', '이까지', '이부터',
+  '에서', '에게', '한테', '으로', '이랑', '하고', '까지', '부터', '처럼', '보다', '이나', '이든', '이도', '이는', '이가',
+  '이를', '이의', '이와', '이만', '이란', '이요',
+  '랑', '나', '든', '도', '만', '은', '는', '가', '을', '를', '의', '와', '과', '에', '로', '께', '란', '요',
+];
+const AFTER_BATCHIM = ['이', '아'];
+
+function endsWithCopula(word) {
+  return COPULA.some((s) => word.length > s.length && word.endsWith(s));
+}
+
+// 낱말에서 조사·계사·어미를 한두 겹 떼어 낸 모든 후보(원래 낱말 포함). 예:
+// "민준이야"→{민준이야, 민준이, 민준}, "민준이랑"→{…, 민준}, "민준아"→{민준아, 민준}, "나비예요"→{…, 나비}
+function koreanStems(word) {
+  const out = new Set([word]);
+  if (!word || /^\d/.test(word)) return out;
+  let frontier = [word];
+  for (let depth = 0; depth < 3 && frontier.length; depth++) {
+    const next = [];
+    const add = (r) => { if (r && !out.has(r)) { out.add(r); next.push(r); } };
+    for (const w of frontier) {
+      for (const s of COPULA) if (w.length > s.length && w.endsWith(s)) add(w.slice(0, -s.length));
+      for (const s of JOSA) if (w.length > s.length && w.endsWith(s)) add(w.slice(0, -s.length));
+      for (const s of AFTER_BATCHIM) {
+        if (w.length >= 2 && w.endsWith(s) && hasBatchim(w[w.length - 2])) add(w.slice(0, -1));
+      }
+      const sp = stripParticle(w);
+      if (sp !== w) add(sp);
+    }
+    frontier = next;
+  }
+  return out;
+}
+
 function stripParticle(word) {
   // 숫자+단위("3월", "5일")는 그대로 둔다.
   if (/^\d/.test(word)) return word;
@@ -79,4 +128,4 @@ function ngrams(text, n = 2) {
   return set;
 }
 
-module.exports = { normalize, compact, stripParticle, keyTerms, numberPhrases, ngrams };
+module.exports = { normalize, compact, stripParticle, keyTerms, numberPhrases, ngrams, koreanStems, endsWithCopula, hasBatchim };

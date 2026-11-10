@@ -67,15 +67,60 @@ test('N-01: 잊은 뒤 사용자가 새로 말한 값은 다시 쓰고, 되돌�
   assert.match(ctxText(m.getContext({ query: '초코 간식', maxChars: 100000 })), /간식/);
 });
 
-test('N-01: 흔한 낱말은 가리지 않음(불용어·짧은 낱말·잊기 전 기록에 자주 나온 낱말)', (t) => {
+test('N-01: 값 자리 밖 낱말은 가리지 않음("초코고 산책을 좋아해"의 "산책")', (t) => {
   const { mem } = setup(t);
   for (let i = 0; i < 40; i++) mem.saveTurn({ role: 'user', text: `오늘도 산책 ${i}번째` });
   mem.remember('내 강아지 이름은 초코고 산책을 좋아해');
   mem.saveTurn({ role: 'user', text: '초코 목욕시켰어' });
   mem.forget('강아지 이름');
   const s = ctxText(mem.getContext({ query: '산책', maxChars: 100000, recent: 100 }));
-  assert.match(s, /오늘도 산책 3번째/, '자주 나온 "산책"은 값으로 보지 않음');
+  assert.match(s, /오늘도 산책 3번째/, '값 자리 밖 "산책"은 값으로 보지 않음');
   assert.doesNotMatch(s, /목욕/, '고유 값 "초코"는 가림');
+});
+
+// M-01: 받침 있는 이름·장소, "~예요" 꼴, 자주 말한 값
+for (const [item, query, talks, value] of [
+  ['동생 이름은 민준이야', '동생 이름', ['오늘 민준이랑 게임했어', '민준이가 숙제를 안 했대', '민준이는 키가 커', '민준이한테 선물 줬어', '민준아 밥 먹어', '민준 생일 파티'], '민준'],
+  ['우리 집은 망원동이야', '우리 집', ['망원동 시장 다녀왔어', '망원동이 좋아', '망원동에서 친구 만났어'], '망원동'],
+  ['내 고양이 이름은 나비예요', '고양이 이름', ['나비가 밥을 안 먹어', '나비랑 놀았어', '나비는 잠만 자'], '나비'],
+  ['우리 집은 마포구 망원동이야', '우리 집 주소', ['망원동 시장 다녀왔어', '마포구에 새 카페 생겼어'], '망원동|마포구'],
+]) {
+  test(`M-01: "${item}" → "${query} 잊어줘" 뒤 ${value}가 든 기록 모두 가림(재시작 포함)`, (t) => {
+    const { mem, restart } = setup(t);
+    mem.remember(item);
+    for (const x of talks) {
+      mem.saveTurn({ role: 'user', text: x });
+      mem.saveTurn({ role: 'assistant', text: `${x.split(' ')[0]} 얘기 재밌다` });
+    }
+    mem.saveTurn({ role: 'user', text: '점심은 김밥 먹었어' });
+    const r = mem.forget(query);
+    assert.equal(r.deleted.length, 1);
+    const re = new RegExp(value);
+    for (const m of [mem, restart()]) {
+      for (const q of [value.split('|')[0], '', '게임 시장 밥']) {
+        const c = m.getContext({ query: q, maxChars: 100000, recent: 100 });
+        assert.doesNotMatch(ctxText(c), re, `query=${q}`);
+      }
+      assert.match(ctxText(m.getContext({ query: '김밥', recent: 100 })), /김밥/, '관련 없는 기록은 유지');
+    }
+  });
+}
+
+test('M-01: 자주 말한 값(잊기 전 기록의 절반)도 가림', async (t) => {
+  const { mem, restart } = setup(t);
+  mem.remember('내 강아지 이름은 초코야');
+  for (let i = 0; i < 30; i++) {
+    mem.saveTurn({ role: 'user', text: `초코가 오늘 ${i}번째 간식 먹었어` });
+    mem.saveTurn({ role: 'assistant', text: `잡담 ${i}` });
+  }
+  mem.setSummarizer(async (txt) => (txt.includes('초코') ? '사용자는 초코 얘기를 자주 한다' : '잡담'));
+  await mem.summarizeNow({ all: true });
+  mem.forget('강아지 이름');
+  for (const m of [mem, restart()]) {
+    const c = m.getContext({ query: '초코 간식', maxChars: 100000, recent: 100 });
+    assert.doesNotMatch(ctxText(c), /초코/);
+    assert.match(ctxText(c), /잡담 3/);
+  }
 });
 
 test('N-01: 이메일·숫자 값도 가리고, 장기 기억이 없으면 질의어 규칙만 적용(기존 동작)', (t) => {

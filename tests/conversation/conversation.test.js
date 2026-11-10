@@ -286,3 +286,25 @@ test('N-03: 원거리 소리는 대화 중 시간을 늘리지 않고, 원거리
   assert.strictEqual(calls, 1);
   bus.removeAllListeners();
 });
+
+test('M-02: 말한 직후·재생 중 표시만으로는 원거리 소리를 부름으로 보지 않는다', async () => {
+  let calls = 0;
+  let cmdCalls = 0;
+  makeCtx({
+    llm: { chat: async () => { calls++; return { text: '응' }; } },
+    commands: { parse: (x) => (x.includes('잠가') ? { intent: 'system.lock' } : null), tryHandle: async ({ text }) => { if (text.includes('잠가')) cmdCalls++; return { handled: false }; } },
+  });
+  bus.emitEvent('voice.final', { text: 'TV 대사', addressed: true, addressedBy: 'followup', nearField: false, nearFieldScore: 0.1 });
+  await tick(10);
+  assert.strictEqual(calls, 0, '작은 원거리 소리는 말한 직후여도 무시');
+  bus.emitEvent('voice.final', { text: '컴퓨터 잠가줘', addressed: true, addressedBy: 'followup', nearField: false, nearFieldScore: 0.5 });
+  await tick(10);
+  assert.strictEqual(cmdCalls, 0, '원거리 명령은 말한 직후여도 실행하지 않음');
+  bus.emitEvent('voice.final', { text: '그래 맞아', addressed: true, addressedBy: 'followup', nearField: false, nearFieldScore: 0.45 });
+  await tick(10);
+  assert.strictEqual(calls, 1, '중간 크기 소리는 말한 직후면 대화로 받음');
+  bus.emitEvent('voice.final', { text: '히요리 잠가줘', addressed: true, addressedBy: 'name', nearField: false, nearFieldScore: 0.2 });
+  await tick(10);
+  assert.strictEqual(cmdCalls, 1, '이름을 부른 명령은 실행');
+  bus.removeAllListeners();
+});

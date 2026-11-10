@@ -42,3 +42,13 @@ test('처음 실행(파일 없음)은 기본값이고 문제로 보지 않는다
   assert.strictEqual(s.get('mic.enabled'), true);
   assert.strictEqual(s.getLoadProblem(), null);
 });
+
+test('내용이 null인 설정 파일도 손상으로 보고 안전하게 시작한다 (M-03)', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'set-null-'));
+  fs.mkdirSync(path.join(base, '설정'));
+  fs.writeFileSync(path.join(base, '설정', 'settings.json'), 'null');
+  const s = fresh(base);
+  assert.doesNotThrow(() => s.load());
+  assert.strictEqual(s.get('mic.enabled'), false);
+  assert.match(s.getLoadProblem(), /손상/);
+});

@@ -76,6 +76,8 @@ function load() {
   const existed = fs.existsSync(file) || fs.existsSync(`${file}.bak`);
   let saved = store.readJson(file, CORRUPT);
   loadProblem = null;
+  // null·배열·숫자처럼 JSON이지만 설정 객체가 아닌 내용도 손상으로 본다(M-03).
+  if (saved !== CORRUPT && (saved === null || typeof saved !== 'object' || Array.isArray(saved))) saved = CORRUPT;
   if (saved === CORRUPT) {
     saved = {};
     if (existed) {
