@@ -16,6 +16,9 @@ const DEFAULTS = {
   'voice.voiceId': '',
   'voice.volume': 0.8,
   'voice.rate': 1.0,
+  'voice.nearFieldSensitivity': 0.5, // 높을수록 작은 목소리도 사용자 발화로 본다
+  'voice.nearFieldCalib': [],         // 사용자 평소 음량(dBFS 숫자만, 최대 30개). 녹음은 저장하지 않음
+  'voice.sidecarDir': null,
   'focusMode': false,
   'proactive.level': 5,
   'proactive.followUp': 0.5,
@@ -49,6 +52,9 @@ const VALIDATORS = {
   'voice.volume': (v) => typeof v === 'number' && v >= 0 && v <= 1,
   'voice.rate': (v) => typeof v === 'number' && v >= 0.5 && v <= 2,
   'window.scale': (v) => typeof v === 'number' && v >= 0.3 && v <= 3,
+  'voice.nearFieldSensitivity': (v) => typeof v === 'number' && v >= 0 && v <= 1,
+  'voice.nearFieldCalib': (v) => Array.isArray(v) && v.length <= 30 && v.every((x) => Number.isFinite(x) && x >= -90 && x <= 0),
+  'voice.sidecarDir': (v) => v === null || typeof v === 'string',
   'llm.chatProvider': (v) => v === 'claude' || v === 'codex',
   'llm.screenProvider': (v) => v === 'claude' || v === 'codex',
   'llm.allowedProviders': (v) => Array.isArray(v) && v.length > 0 && v.every((p) => p === 'claude' || p === 'codex'),
@@ -59,17 +65,35 @@ const VALIDATORS = {
 let values = null;
 let file = null;
 let saveTimer = null;
+let loadProblem = null; // 시작할 때 사용자에게 알릴 설정 문제
+
+const fs = require('fs');
 
 function load() {
   file = path.join(paths.settingsDir(), 'settings.json');
   store.cleanupTemps(paths.settingsDir());
-  const saved = store.readJson(file, {});
+  const CORRUPT = Symbol('corrupt');
+  const existed = fs.existsSync(file) || fs.existsSync(`${file}.bak`);
+  let saved = store.readJson(file, CORRUPT);
+  loadProblem = null;
+  if (saved === CORRUPT) {
+    saved = {};
+    if (existed) {
+      // 설정 파일이 있었는데 읽을 수 없음: 사용자가 꺼 둔 마이크·음성이 몰래 켜지지 않도록 끈 상태로 시작한다.
+      try { fs.copyFileSync(file, `${file}.corrupt`); } catch { /* 원본 없음 */ }
+      saved = { 'mic.enabled': false, 'voice.outputEnabled': false };
+      loadProblem = '설정 파일이 손상되어 기본 설정으로 시작했어요. 안전을 위해 마이크와 음성 출력은 꺼 두었어요. 설정에서 다시 켜 주세요.';
+    }
+  }
   values = { ...DEFAULTS };
   for (const [k, v] of Object.entries(saved)) {
     if (k in DEFAULTS && (!VALIDATORS[k] || VALIDATORS[k](v))) values[k] = v;
   }
+  if (loadProblem) scheduleSave();
   return values;
 }
+
+function getLoadProblem() { return loadProblem; }
 
 function get(key) {
   if (!values) load();
@@ -107,4 +131,4 @@ function flush() {
   }
 }
 
-module.exports = { load, get, set, all, flush, DEFAULTS, LEVELS };
+module.exports = { load, get, set, all, flush, getLoadProblem, DEFAULTS, LEVELS };

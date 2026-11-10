@@ -8,7 +8,7 @@ const { Placement } = require('../../app/main/window/placement');
 const PRIMARY = { id: 1, primary: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: { x: 0, y: 0, width: 2560, height: 1392 } };
 const LEFT = { id: 2, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, workArea: { x: -1920, y: 0, width: 1920, height: 1040 } };
 
-function setup({ displays = [LEFT, PRIMARY], start = { x: 2000, y: 1392 - 679 }, windows = {} } = {}) {
+function setup({ displays = [LEFT, PRIMARY], start = { x: 2000, y: 1392 - 679 }, windows = {}, floorFeet = null, hidden = [] } = {}) {
   const bus = new EventEmitter();
   const events = [];
   bus.emitEvent = (type, p = {}) => { const ev = { type, ...p }; events.push(ev); bus.emit(type, ev); return ev; };
@@ -21,8 +21,9 @@ function setup({ displays = [LEFT, PRIMARY], start = { x: 2000, y: 1392 - 679 },
     setPosition: (x, y) => { b.x = x; b.y = y; },
     setOpacity: (v) => { opacity = v; },
     getDisplays: () => displays,
-    anchors: () => ({ feet: { x: 200, y: 679 }, seat: { x: 200, y: 434 }, leanElbow: { x: 272, y: 315 } }),
-    isHidden: () => false,
+    anchors: () => ({ feet: { x: 200, y: 679 }, seat: { x: 200, y: 434 }, leanElbow: { x: 272, y: 315 }, ...(floorFeet ? { floorFeet } : {}) }),
+    isHidden: () => hidden.length > 0,
+    hideReasons: () => [...hidden],
     isDragging: () => false,
   };
   const trackedSet = new Set();
@@ -161,4 +162,85 @@ test('크기 설정은 범위로 제한', () => {
   assert.equal(s.vals['window.scale'], 3);
   s.p.setScale(0.1);
   assert.equal(s.vals['window.scale'], 0.3);
+});
+
+// ───── 바닥 앉기(PM-A D6) ─────
+test('바닥 앉기: 발끝(floorFeet)이 작업 영역 바닥에 닿고, 서 있는 발은 바닥 아래', async () => {
+  const s = setup({ floorFeet: { x: 200, y: 545 } });
+  const r = await s.p.sitFloor();
+  assert.equal(r.ok, true);
+  assert.equal(s.b.y, 1392 - 545, '바닥 앉기 발끝이 바닥선');
+  assert.ok(s.b.y + 679 > 1392, '선 자세 발 기준점은 바닥 아래로 내려감');
+  assert.equal(s.p.getState().pose, 'sitFloor');
+  const ps = s.events.filter((e) => e.type === 'char.pose');
+  assert.deepEqual(ps.find((e) => e.pose === 'transition'), { type: 'char.pose', pose: 'transition', from: 'stand', to: 'sitFloor', durationMs: 420 });
+  assert.equal(ps.at(-1).pose, 'sitFloor');
+  // 렌더러 기준점이 없으면 엉덩이~발 사이로 어림한다
+  const s2 = setup();
+  await s2.p.sitFloor();
+  assert.equal(s2.b.y, 1392 - Math.round(434 + (679 - 434) * 0.45));
+});
+
+test('바닥에 앉은 채 걸으라고 하면 먼저 일어선 뒤 걷는다', async () => {
+  const s = setup({ floorFeet: { x: 200, y: 545 } });
+  await s.p.sitFloor();
+  s.events.length = 0;
+  const r = await s.p.moveTo({ corner: 'bottom-left' });
+  assert.equal(r.ok, true);
+  assert.deepEqual([s.b.x, s.b.y], [0, 1392 - 679], '선 자세로 바닥에');
+  const ps = s.events.filter((e) => e.type === 'char.pose');
+  assert.equal(ps[0].pose, 'transition');
+  assert.equal(ps[0].from, 'sitFloor');
+  assert.equal(ps[0].to, 'stand');
+  const iWalk = ps.findIndex((e) => e.pose === 'walk');
+  assert.ok(iWalk > 0, '일어선 다음 걷기');
+  assert.equal(ps.at(-1).pose, 'stand');
+});
+
+test('바닥 앉기 중 "거기 있어"(stopRoam)는 계속 앉아 있고, 끌면 선다', async () => {
+  const s = setup({ floorFeet: { x: 200, y: 545 } });
+  await s.p.sitFloor();
+  s.p.stopRoam();
+  assert.equal(s.p.getState().pose, 'sitFloor');
+  assert.equal(s.b.y, 1392 - 545);
+  s.p.onUserDrag();
+  assert.equal(s.p.getState().pose, 'stand');
+});
+
+test('바닥 앉기에서 일어서기(standUp)와 창 위에서 바닥 앉기로', async () => {
+  const win = { hwnd: 9, rect: { x: 1700, y: 700, width: 800, height: 500 }, minimized: false };
+  const s = setup({ floorFeet: { x: 200, y: 545 }, windows: { 9: win } });
+  await s.p.sitFloor();
+  const up = await s.p.standUp();
+  assert.equal(up.ok, true);
+  assert.equal(s.b.y, 1392 - 679);
+  assert.equal(s.p.getState().pose, 'stand');
+  await s.p.sitOn(9);
+  assert.equal(s.p.getState().pose, 'sit');
+  await s.p.sitFloor();
+  assert.equal(s.p.getState().pose, 'sitFloor');
+  assert.equal(s.p.getState().target, null, '창 추적은 끊는다');
+  assert.equal(s.trackedSet.size, 0);
+  assert.equal(s.b.y, 1392 - 545);
+});
+
+test('바닥 앉기 중 화면 확인: 바닥 화면 안으로 보고, 작업 영역이 바뀌면 다시 맞춘다', async () => {
+  const work = { x: 0, y: 0, width: 2560, height: 1392 };
+  const D = { id: 1, primary: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: work };
+  const s = setup({ displays: [D], floorFeet: { x: 200, y: 545 } });
+  await s.p.sitFloor();
+  assert.equal(s.p.ensureVisible(), false);
+  work.height = 1440; // 작업 표시줄 자동 숨김 등
+  assert.equal(s.p.ensureVisible(), false);
+  assert.equal(s.b.y, 1440 - 545);
+});
+
+test('show(): 사용자 숨김을 풀어도 전체화면이면 이유를 돌려준다', () => {
+  const s = setup({ hidden: ['fullscreen'] });
+  s.vals['window.hidden'] = true;
+  const r = s.p.show();
+  assert.equal(s.vals['window.hidden'], false);
+  assert.deepEqual(r.stillHidden, ['fullscreen']);
+  const s2 = setup({ hidden: ['user'] });
+  assert.equal(s2.p.show().stillHidden, undefined);
 });

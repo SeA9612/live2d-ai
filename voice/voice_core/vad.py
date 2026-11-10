@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import numpy as np
 
+from .nearfield import NoiseFloor, rms_dbfs, power_mean_db
+
 SR = 16000
 CHUNK = 512          # 32ms
 CTX = 64
@@ -46,6 +48,7 @@ class Segmenter:
       ("start", seg)            발화 시작
       ("progress", seg)         발화 진행 중(청크마다)
       ("end", seg, audio)       발화 종료(앞 패딩 포함 float32 오디오)
+    end/drop의 seg["level"] = {speech_dbfs, noise_dbfs, speech_frames}: 근거리 판정용 숫자(오디오 아님).
     """
 
     def __init__(self, vad: SileroStream, start_th=0.5, end_th=0.35, pre_pad_ms=300,
@@ -57,6 +60,7 @@ class Segmenter:
         self.min_speech = int(SR * min_speech_ms / 1000)
         self.max_speech = int(SR * max_speech_ms / 1000)
         self.seg_seq = 0
+        self.noise = NoiseFloor()
         self.reset()
 
     def reset(self):
@@ -70,12 +74,15 @@ class Segmenter:
         self.speech_samples = 0
         self.cur = None
         self.samples_total = 0
+        self.speech_db = []                            # 발화 중 음성 프레임(확률 ≥ 시작 문턱)의 dBFS
+        self.noise_at_start = None
 
     def wipe(self):
         for p in self.parts:
             p.fill(0)
         self.history.fill(0)
         self.pending.fill(0)
+        self.noise.reset()
         self.reset()
 
     def current_audio(self) -> np.ndarray:
@@ -90,10 +97,15 @@ class Segmenter:
         for i in range(0, n, CHUNK):
             chunk = data[i:i + CHUNK]
             p = self.vad.prob(chunk)
+            db = rms_dbfs(chunk)
             self.samples_total += CHUNK
             if not self.in_speech:
                 self.history = np.concatenate([self.history, chunk])[-self.pre_pad:]
+                if p < self.end_th:
+                    self.noise.update(db)
                 if p >= self.start_th:
+                    self.speech_db = [db]
+                    self.noise_at_start = self.noise.db
                     self.in_speech = True
                     self.seg_seq += 1
                     self.parts = [self.history.copy()]
@@ -105,6 +117,8 @@ class Segmenter:
             else:
                 self.parts.append(chunk.copy())
                 self.speech_samples += CHUNK
+                if p >= self.start_th:
+                    self.speech_db.append(db)
                 if p < self.end_th:
                     self.silence += CHUNK
                 else:
@@ -120,6 +134,10 @@ class Segmenter:
                     seg["dur_ms"] = int(audio.size * 1000 / SR)
                     seg["speech_ms"] = int((self.speech_samples - self.silence) * 1000 / SR)
                     seg["forced"] = total >= self.max_speech
+                    seg["level"] = {"speech_dbfs": power_mean_db(self.speech_db),
+                                    "noise_dbfs": self.noise_at_start,
+                                    "speech_frames": len(self.speech_db)}
+                    self.speech_db = []
                     self.in_speech = False
                     self.parts = []
                     self.history = np.zeros(0, dtype=np.float32)

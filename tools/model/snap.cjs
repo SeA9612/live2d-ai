@@ -2,7 +2,7 @@
 // 자세·표정 확인용 화면 저장 도구. 바탕화면에 창을 띄우지 않고(offscreen) 캐릭터 창을 그려 PNG로 저장한다.
 // 실제 마우스·키보드 입력은 쓰지 않는다. 설정은 출력 폴더의 settings/ 를 쓴다(사용자 설정 불변).
 // 사용: node_modules\.bin\electron.cmd tools/model/snap.cjs <출력 폴더> [장면,...]
-//   장면: stand expr state motion walk sit lean drag hit ui (생략 시 전부)
+//   장면: stand expr state motion walk sit floor lean drag hit ui (생략 시 전부)
 const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow } = require('electron');
@@ -77,6 +77,15 @@ app.whenReady().then(async () => {
       pose({ pose: 'sit' }); await sleep(1200); await shot('sit');
       log('anchors sit', await js('window.__l2dDebug.anchors()'));
       pose({ pose: 'stand' }); await sleep(800);
+    }
+    if (want('floor')) {
+      // 바닥 앉기: 렌더러가 알린 floorFeet까지 창을 내린 것처럼 보이게 아래쪽을 비워 찍는다(창 이동은 메인 몫)
+      pose({ pose: 'transition', from: 'stand', to: 'sitFloor', durationMs: 420 }); await sleep(220); await shot('floor-transition');
+      pose({ pose: 'sitFloor', surface: 'floor' }); await sleep(1400); await shot('floor');
+      log('anchors floor', await js('window.__l2dDebug.anchors()'));
+      pose({ pose: 'transition', from: 'sitFloor', to: 'stand', durationMs: 420 }); await sleep(220); await shot('floor-standup');
+      pose({ pose: 'walk', direction: 'right', speed: 120 }); await sleep(500); await shot('floor-walk');
+      pose({ pose: 'stand' }); await sleep(900);
     }
     if (want('lean')) {
       pose({ pose: 'lean', side: 'left', flip: false }); await sleep(1200); await shot('lean');

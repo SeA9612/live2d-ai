@@ -1,12 +1,14 @@
 'use strict';
 // 파츠(외형·움직임·표정) 등록·검증·선택. 렌더러에 parts.load로 알린다.
 // rpc: parts.list / parts.import / parts.select / parts.check / parts.readFile / parts.loadInfo / parts.saveTuning / parts.openSettings / cursor.pos
+//      parts.comboList / parts.comboSave / parts.comboApply / parts.comboDelete (조합 저장, 페르소나 제외)
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const M = require('./manifest');
 const imp = require('./importer');
 const { loadCore } = require('./core-node');
+const { createComboStore } = require('./combos');
 
 const DEFAULT_APPEARANCE = 'hiyori_pro';
 const DEFAULT_MOTIONSET = 'hiyori_pro_basic';
@@ -20,13 +22,21 @@ function init(ctx) {
   let lastCheck = null;
   let settingsWin = null;
 
-  // 원본 위치 설정(설정 키가 core에 없으므로 별도 파일). 환경변수가 먼저.
+  // 파츠 전용 설정 파일(설정 키가 core에 없는 값: 원본 위치, 표정 묶음 선택)
+  function readConfig() {
+    try { return JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^﻿/, '')) || {}; } catch { return {}; }
+  }
+  function writeConfig(patch) {
+    const c = { ...readConfig(), ...patch };
+    for (const k of Object.keys(c)) if (c[k] === undefined) delete c[k];
+    imp.writeJson(configFile, c);
+  }
+
+  // 원본 위치. 환경변수가 먼저.
   function sourceDir() {
     if (process.env.LIVE2D_AI_MODEL_SRC) return process.env.LIVE2D_AI_MODEL_SRC;
-    try {
-      const c = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-      if (c.sourceDir) return c.sourceDir;
-    } catch { /* 기본값 */ }
+    const c = readConfig();
+    if (c.sourceDir) return c.sourceDir;
     return path.resolve(paths.baseDir(), '..', '자료', '모델', 'hiyori_ko', 'hiyori_pro', 'runtime');
   }
 
@@ -36,6 +46,20 @@ function init(ctx) {
   const exprFile = (id) => path.join(dirOf(imp.DIR_EXPRESSION, id), 'expressions.json');
 
   function readJsonSafe(f) { try { return imp.readJson(f); } catch { return null; } }
+
+  // 표정 묶음: 사용자가 고른 것(parts.json expressions) → 움직임 묶음과 같은 id → 외형과 같은 id
+  function expressionsChoice() {
+    const id = readConfig().expressions;
+    return typeof id === 'string' && id && fs.existsSync(exprFile(id)) ? id : '';
+  }
+  function resolveExpressions(appId, motionId) {
+    for (const id of [expressionsChoice(), motionId, appId]) {
+      if (!id) continue;
+      const d = readJsonSafe(exprFile(id));
+      if (d) return { id, data: d };
+    }
+    return { id: null, data: null };
+  }
 
   function listDir(kind) {
     try { return fs.readdirSync(path.join(partsDir, kind), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
@@ -88,7 +112,7 @@ function init(ctx) {
     const a = validateAppearance(appearanceId);
     if (!a.ok) return { level: 'invalid', appearance: appearanceId, errors: a.errors };
     const mv = motionId ? validateMotion(motionId) : null;
-    const ex = readJsonSafe(exprFile(motionId || '')) || readJsonSafe(exprFile(appearanceId));
+    const ex = resolveExpressions(appearanceId, motionId).data;
     const res = M.checkCompatibility(a.man, mv && mv.ms, mv && mv.ms ? curvesOf(motionId, mv.ms) : {}, ex);
     if (mv && !mv.ok) res.warnings.unshift(...mv.errors);
     if (mv && mv.missing && mv.missing.length) res.warnings.push(`모션 파일 없음: ${mv.missing.join(', ')}`);
@@ -137,11 +161,12 @@ function init(ctx) {
       const missing = new Set(mv.missing || []);
       motionSet = { id: motionId, dir: mdir, manifest: { ...mv.ms, motions: mv.ms.motions.filter((m) => !missing.has(m.id)) } };
     }
-    expressions = readJsonSafe(exprFile(motionId || '')) || readJsonSafe(exprFile(appId));
+    const ex = resolveExpressions(appId, motionId);
+    expressions = ex.data;
     lastCheck = check(appId, mv && mv.ok ? motionId : null);
     return {
       appearance: { id: appId, dir, baseUrl: pathToFileURL(dir + path.sep).href, manifest: a.man },
-      motionSet, expressions, compat: lastCheck,
+      motionSet, expressions, expressionsId: ex.id, compat: lastCheck,
     };
   }
 
@@ -163,7 +188,7 @@ function init(ctx) {
       const d = readJsonSafe(exprFile(id));
       return { id, names: d ? d.expressions.map((e) => e.name) : [] };
     });
-    return { appearances, motionSets, expressions, selected: { appearance: settings.get('parts.appearance'), motionSet: settings.get('parts.motionSet') }, sourceDir: sourceDir() };
+    return { appearances, motionSets, expressions, selected: currentSelection(), sourceDir: sourceDir(), combos: combos.list() };
   });
 
   ipc.handle('parts.import', async (args) => {
@@ -195,8 +220,64 @@ function init(ctx) {
       settings.set('parts.appearance', args.appearance || '');
     }
     if (args.motionSet !== undefined) settings.set('parts.motionSet', args.motionSet || '');
+    if (args.expressions !== undefined) {
+      const r = selectExpressions(args.expressions);
+      if (!r.ok) return r;
+      if (r.changed && isReady) emitLoad();
+    }
     return { ok: true, check: check(settings.get('parts.appearance'), settings.get('parts.motionSet')) };
   });
+
+  function currentSelection() {
+    return { appearance: settings.get('parts.appearance'), motionSet: settings.get('parts.motionSet'), expressions: expressionsChoice() };
+  }
+
+  // 표정 묶음 선택(''이면 자동: 움직임 묶음 → 외형 순). settings 키가 아니므로 부른 쪽이 다시 알린다.
+  function selectExpressions(id) {
+    const v = id || '';
+    if (v && !fs.existsSync(exprFile(v))) return { ok: false, message: '없는 표정 묶음입니다' };
+    if ((readConfig().expressions || '') === v) return { ok: true, changed: false };
+    writeConfig({ expressions: v || undefined });
+    return { ok: true, changed: true };
+  }
+
+  // ───── 조합 저장(외형·움직임·표정 + 선택: 음성 엔진·목소리) ─────
+  // 페르소나·기억은 조합에 넣지도, 조합을 적용할 때 바꾸지도 않는다(지시서 카테고리 12).
+  const combos = createComboStore({ partsDir });
+
+  function saveCombo(args = {}) {
+    const sel = currentSelection();
+    const data = { appearance: sel.appearance, motionSet: sel.motionSet, expressions: sel.expressions };
+    if (args.includeVoice) data.voice = { engine: settings.get('voice.engine') || '', voiceId: settings.get('voice.voiceId') || '' };
+    try { return combos.save(args.name, data); } catch (err) { return { ok: false, message: `저장 실패: ${err.message}` }; }
+  }
+
+  // 적용: 없는 파츠가 하나라도 있으면 아무것도 바꾸지 않는다
+  function applyCombo(args = {}) {
+    const c = combos.read(String(args.id || ''));
+    if (!c) return { ok: false, message: '그런 조합이 없어요' };
+    const missing = [];
+    if (c.appearance && !validateAppearance(c.appearance).ok) missing.push(`외형 ${c.appearance}`);
+    if (c.motionSet && !validateMotion(c.motionSet).ok) missing.push(`움직임 ${c.motionSet}`);
+    if (c.expressions && !fs.existsSync(exprFile(c.expressions))) missing.push(`표정 ${c.expressions}`);
+    if (missing.length) return { ok: false, message: `이 조합의 파츠가 없어요: ${missing.join(', ')}` };
+    const voiceApplied = !!(c.voice && args.withVoice !== false);
+    // 표정을 먼저 바꿔 두면 이어지는 설정 변경 알림의 parts.load에 새 표정이 담긴다
+    const ex = selectExpressions(c.expressions);
+    const changedA = settings.set('parts.appearance', c.appearance || '');
+    const changedM = settings.set('parts.motionSet', c.motionSet || '');
+    if (ex.changed && !changedA && !changedM && isReady) emitLoad(); // 표정만 바뀐 경우
+    if (voiceApplied) {
+      if (c.voice.engine) settings.set('voice.engine', c.voice.engine);
+      settings.set('voice.voiceId', c.voice.voiceId || '');
+    }
+    return { ok: true, id: c.id, voiceApplied, check: check(settings.get('parts.appearance'), settings.get('parts.motionSet')) };
+  }
+
+  ipc.handle('parts.comboList', () => combos.list());
+  ipc.handle('parts.comboSave', (args) => saveCombo(args));
+  ipc.handle('parts.comboApply', (args) => applyCombo(args));
+  ipc.handle('parts.comboDelete', (args) => combos.remove(String(args.id || '')));
 
   ipc.handle('parts.check', (args) => check(args.appearance || settings.get('parts.appearance'), args.motionSet || settings.get('parts.motionSet')));
   // 첫 실행 자동 등록이 끝나기 전에 읽으면 움직임 묶음이 빠진 정보가 나가므로 기다린다
@@ -244,6 +325,20 @@ function init(ctx) {
   });
 
   ensureRendererBuilt(path.resolve(__dirname, '..', '..', '..')); // 코드 위치 기준(LIVE2D_AI_BASE와 무관)
+
+  // Cubism SDK(Core)·렌더러 묶음이 없으면 캐릭터는 못 그린다. 채팅·음성은 그대로 두고 한 번만 알린다.
+  // (렌더러 준비 전에 알리면 화면에 안 나오므로 첫 renderer.ready 때 보낸다 — PM-B B-08·B-09)
+  const cubismStatus = () => checkCubism(process.env.L2D_CHARACTER_DIST || path.join(__dirname, '..', '..', 'renderer', 'character', 'dist'));
+  let cubismNoticed = false;
+  bus.on('renderer.ready', () => {
+    if (cubismNoticed) return;
+    const cs = cubismStatus();
+    if (cs.ok) return;
+    cubismNoticed = true;
+    console.warn('[parts] Cubism 표시 파일 없음:', cs.missing.join(', '));
+    bus.emitEvent('app.notice', { level: 'warn', area: 'parts', code: 'cubism-missing', message: CUBISM_MISSING_MESSAGE });
+  });
+
   let isReady = false;
   const ready = ensureDefaults().catch((err) => console.error('[parts] 준비 실패', err)).then(() => { isReady = true; emitLoad(); });
 
@@ -252,7 +347,16 @@ function init(ctx) {
   bus.on('settings.changed', ({ key }) => { if ((key === 'parts.appearance' || key === 'parts.motionSet') && isReady) emitLoad(); });
   bus.on('parts.capabilities', (ev) => { if (ev.windowRole === 'character') lastCheck = { ...(lastCheck || {}), renderer: ev }; });
 
-  return { ready, list: () => listDir(imp.DIR_APPEARANCE), check, loadInfo, sourceDir, emitLoad };
+  return { ready, list: () => listDir(imp.DIR_APPEARANCE), check, loadInfo, sourceDir, emitLoad,
+    combos: { list: combos.list, save: saveCombo, apply: applyCombo, remove: combos.remove }, cubism: cubismStatus };
+}
+
+const CUBISM_MISSING_MESSAGE = '캐릭터 표시 파일(Cubism SDK)이 없어요. setup.ps1을 실행해 주세요. 그동안 채팅과 음성은 그대로 쓸 수 있어요.';
+
+// 캐릭터 창이 쓰는 두 파일: Core(라이선스 동의 후 vendor/cubism에서 복사)와 렌더러 묶음
+function checkCubism(distDir) {
+  const missing = ['live2dcubismcore.min.js', 'character.js'].filter((f) => !fs.existsSync(path.join(distDir, f)));
+  return { ok: missing.length === 0, missing };
 }
 
 // 개발 중: 렌더러 묶음(dist)이 없거나 원본보다 오래됐으면 esbuild로 다시 묶는다(배포본은 미리 빌드)
@@ -284,4 +388,4 @@ function ensureRendererBuilt(base) {
   }
 }
 
-module.exports = { init };
+module.exports = { init, checkCubism, CUBISM_MISSING_MESSAGE };

@@ -122,6 +122,27 @@ function sitPose(time, tune) {
   return p;
 }
 
+// 바닥(작업 표시줄 위)에 앉기: 정면 그림이라 다리를 앞으로 뻗은 모습을 허벅지·정강이 단축으로 표현한다.
+// 허벅지는 바깥으로 벌리고(엉덩이 각), 정강이는 안쪽으로 모아 발끝이 바닥선에 닿는다. 손은 무릎(무릎 위 치마) 쪽에 모은다.
+// 창 위 앉기(sitPose)와 같은 체인 변형을 쓰고, 다리를 늘어뜨리지 않는 점만 다르다.
+function floorSitPose(time, tune) {
+  const t = tune || {};
+  const p = standPose();
+  const br = Math.sin(time * 2 * Math.PI * (t.swayHz || 0.22));
+  const spread = t.thighSpread == null ? 16 : t.thighSpread;
+  const kneeIn = t.kneeIn == null ? 12 : t.kneeIn;
+  const ts = t.thighScale || 0.3;
+  const ss = t.shinScale || 0.42;
+  p.legs.R = { hip: -spread, knee: kneeIn + 1.2 * br, ankle: -6, thighScale: ts, shinScale: ss };
+  p.legs.L = { hip: spread, knee: -kneeIn - 1.2 * br, ankle: 6, thighScale: ts, shinScale: ss };
+  const inn = t.upperIn == null ? 4 : t.upperIn;
+  const lap = t.handsLap == null ? 22 : t.handsLap;
+  p.arms.R = { shoulder: inn, elbow: lap, wrist: 0 };
+  p.arms.L = { shoulder: -inn, elbow: -lap, wrist: 0 };
+  p.params = { ParamBodyAngleY: -(t.bodyLean || 2), ParamAngleY: -2, ParamSkirt2: t.skirt == null ? 0.6 : t.skirt, ParamBodyAngleZ: 0.8 * br };
+  return p;
+}
+
 // 창 옆면(화면 오른쪽에 창)에 기대기: 몸을 오른쪽으로 기울이고 왼팔(화면 오른쪽) 팔꿈치를 창에 댄다
 function leanPose(time, tune) {
   const t = tune || {};
@@ -190,5 +211,5 @@ function rot(x, y, deg) {
 module.exports = {
   clamp, lerp, smooth, smoothstep, approach, DEG,
   walkParams, footAt, stanceFootSpeed, bodyBob, legFromFoot,
-  standPose, walkPose, sitPose, leanPose, dragPose, hopPose, blendPose, rot,
+  standPose, walkPose, sitPose, floorSitPose, leanPose, dragPose, hopPose, blendPose, rot,
 };

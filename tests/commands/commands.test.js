@@ -546,3 +546,73 @@ test('command.request: 사용자 출처만 실행하고 command.result를 낸다
   assert.equal(res.find((e) => e.id === 'b').ok, false);
   assert.equal(s.lockCalls.length, 0);
 });
+
+// ───── 1차 검수 F3: 바닥 앉기·전체화면 숨김 중 "다시 나와"·크기 왕복 ─────
+test('앉기: 캐릭터 아래 창이 없으면 바닥에 앉는다(sitFloor), 아래 창이 있으면 그 창', async () => {
+  const far = [{ hwnd: 5, title: '먼 창', rect: { x: 3000, y: 100, width: 500, height: 400 } }];
+  for (const windows of [[], far]) {
+    const w = makeWindowMod({ windows });
+    w.placement.sitFloor = (...a) => { w.calls.push(['sitFloor', ...a]); return Promise.resolve({ ok: true, message: '' }); };
+    const s = setup({ modules: { window: w } });
+    const r = await s.say('앉아 있어');
+    assert.deepEqual(w.calls.pop(), ['sitFloor']);
+    assert.match(r.message, /바닥에 앉아 있을게/);
+  }
+  const w2 = makeWindowMod({ windows: [{ hwnd: 7, title: '메모장', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  w2.placement.sitFloor = () => { throw new Error('부르면 안 됨'); };
+  const s2 = setup({ modules: { window: w2 } });
+  await s2.say('앉아 있어');
+  assert.deepEqual(w2.calls.pop(), ['sitOn', 7]);
+});
+
+test('전체화면으로 숨어 있을 때 "다시 나와"는 나왔다고 하지 않는다', async () => {
+  const w = makeWindowMod();
+  let reasons = ['user', 'fullscreen'];
+  w.getHideReasons = () => reasons;
+  w.placement.show = () => { reasons = reasons.filter((x) => x !== 'user'); return { ok: true, stillHidden: ['fullscreen'] }; };
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('다시 나와');
+  assert.equal(r.ok, true);
+  assert.doesNotMatch(r.message, /나왔어/);
+  assert.match(r.message, /전체화면이라 숨어 있어/);
+  assert.match(r.message, /전체화면이 끝나면 나올게/);
+  assert.match(r.message, /설정에서 바꿀 수 있어/);
+  reasons = ['user'];
+  assert.match((await s.say('다시 나와')).message, /다시 나왔어/);
+  // getHideReasons가 없으면 state().hideReasons를 본다
+  const w2 = makeWindowMod();
+  w2.state = () => ({ bounds: null, hideReasons: ['fullscreen'] });
+  const s2 = setup({ modules: { window: w2 } });
+  assert.match((await s2.say('다시 나와')).message, /전체화면이라/);
+});
+
+test('크기 왕복: 작아져 → 커져, 커져 → 작아져가 원래 크기로 돌아온다', async () => {
+  const w = makeWindowMod();
+  const s = setup({ modules: { window: w } });
+  w.placement.setScale = (v) => { w.calls.push(['setScale', v]); s.settings.set('window.scale', v); return { ok: true }; };
+  await s.say('조금 작아져');
+  assert.equal(s.settings.values['window.scale'], 0.85);
+  await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 1, '98%가 아니라 100%');
+  await s.say('크게 해줘');
+  await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 1.32);
+  await s.say('조금 작아져');
+  await s.say('조금 작아져');
+  assert.equal(s.settings.values['window.scale'], 1);
+  // 여러 번 작아진 뒤 같은 횟수로 커지면 원래대로
+  for (let i = 0; i < 5; i++) await s.say('조금 작아져');
+  for (let i = 0; i < 5; i++) await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 1);
+  // 한계에서 되돌리기: 0.32 → 0.3 → 0.32
+  s.settings.set('window.scale', 0.32);
+  await s.say('조금 작아져');
+  assert.equal(s.settings.values['window.scale'], 0.3);
+  await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 0.32);
+  // 다른 경로(Ctrl+휠)로 바뀌면 기록을 버리고 15%씩
+  s.settings.set('window.scale', 1.1);
+  await s.say('크게 해줘');
+  assert.equal(s.settings.values['window.scale'], 1.26);
+  for (const v of w.calls.filter((c) => c[0] === 'setScale').map((c) => c[1])) assert.ok(v >= 0.3 && v <= 3);
+});

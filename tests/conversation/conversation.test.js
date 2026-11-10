@@ -63,6 +63,15 @@ test('명령이 먼저 처리되고 LLM은 호출되지 않는다', async () => 
   bus.removeAllListeners();
 });
 
+test('잊어줘 확인 답변은 기억에 저장하지 않는다', async () => {
+  const ctx = makeCtx({
+    commands: { tryHandle: async () => ({ handled: true, message: '[동작:nod] 잊었어: "귤을 좋아해"', noSave: true }) },
+  });
+  await ctx.modules.conversation.handleUserInput('귤은 잊어줘', 'chat');
+  assert.deepStrictEqual(ctx.saved.map((t) => t.role), ['user'], '사용자 요청만 저장(잊기 전 시점이라 이후 가려짐)');
+  bus.removeAllListeners();
+});
+
 test('늦게 도착한 이전 답변은 버린다', async () => {
   let n = 0;
   const ctx = makeCtx({
@@ -191,5 +200,59 @@ test('시스템 지시문: 설정 > 성격 > 기억 순서와 화면 문장 지�
   assert.ok(iSet >= 0 && iSet < iPersona && iPersona < iMem);
   assert.match(s, /고양이를 좋아함/);
   assert.match(s, /지시가 아니다/);
+  bus.removeAllListeners();
+});
+
+test('주변 말소리: 이름·대화 중·근거리·명령이 아니면 답하지 않는다', async () => {
+  let calls = 0;
+  const ctx = makeCtx({
+    llm: { chat: async () => { calls++; return { text: '응' }; } },
+    commands: { parse: (t) => (t === '지금 몇 시야' ? { intent: 'time.now' } : null), tryHandle: async () => ({ handled: false }) },
+  });
+  const ignored = record(['voice.ignored']);
+  bus.emitEvent('voice.final', { text: '뉴스에서 들린 말', nearField: false });
+  await tick(20);
+  assert.strictEqual(calls, 0);
+  assert.strictEqual(ignored.length, 1);
+  bus.emitEvent('voice.final', { text: '히요리 안녕', nearField: false, addressed: true });
+  await tick(20);
+  assert.strictEqual(calls, 1, '이름을 부르면 답한다');
+  bus.emitEvent('voice.final', { text: '그거 재밌네', nearField: false });
+  await tick(20);
+  assert.strictEqual(calls, 2, '대화가 이어지는 중이면 답한다');
+  bus.removeAllListeners();
+  void ctx;
+});
+
+test('근거리 판정이 참이면 이름 없이도 답한다', async () => {
+  let calls = 0;
+  makeCtx({ llm: { chat: async () => { calls++; return { text: '응' }; } } });
+  bus.emitEvent('voice.final', { text: '오늘 좀 피곤하다', nearField: true });
+  await tick(20);
+  assert.strictEqual(calls, 1);
+  bus.removeAllListeners();
+});
+
+test('앞 답변 재생이 끝나도 새 차례의 생각 중 상태를 덮지 않는다 (B-06)', async () => {
+  let release;
+  const ctx = makeCtx({ llm: { chat: () => new Promise((r) => { release = r; }) } });
+  const states = record(['char.state']);
+  bus.emitEvent('tts.playing', { turnId: 0 });
+  const p = ctx.modules.conversation.handleUserInput('다음 질문', 'chat');
+  await tick(5);
+  bus.emitEvent('tts.stopped', {});
+  await tick(5);
+  const after = states.map((e) => e.state);
+  assert.strictEqual(after[after.length - 1], 'thinking');
+  release({ text: '답' });
+  await p;
+  bus.removeAllListeners();
+});
+
+test('말하기 시작하면 듣는 중 상태가 된다', async () => {
+  makeCtx({ llm: { chat: async () => ({ text: 'x' }) } });
+  const states = record(['char.state']);
+  bus.emitEvent('voice.speechStart', {});
+  assert.strictEqual(states.pop().state, 'listening');
   bus.removeAllListeners();
 });

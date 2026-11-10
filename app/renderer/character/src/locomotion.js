@@ -92,6 +92,10 @@ export class Locomotion {
     if (p === 'transition') {
       this.hop = { t: 0, dur: (ev.durationMs || 450) / 1000, to: ev.to };
       if (ev.to === 'lean' || ev.to === 'sit') this.pendingFlip = !!ev.flip;
+      // 앉은 자리에서 일어나 걷기 전: 깡충 동안 선 자세로 먼저 펴 둔다(다리를 접은 채 걷지 않게)
+      if ((ev.from === 'sitFloor' || ev.from === 'sit') && ev.to !== 'sit' && ev.to !== 'sitFloor') this.go('stand', (ev.durationMs || 450) / 1000);
+      // 바닥에 앉을 때: 내려앉는 동안 다리를 접는다
+      if (ev.to === 'sitFloor') this.go('sitFloor', (ev.durationMs || 450) / 1000);
       return;
     }
     if (p === 'lean') this.flipTarget = !!ev.flip;
@@ -104,7 +108,7 @@ export class Locomotion {
       this.after = p;
       return;
     }
-    this.go(['sit', 'lean', 'stand'].includes(p) ? p : 'stand', p === 'stand' ? 0.35 : 0.45);
+    this.go(['sit', 'sitFloor', 'lean', 'stand'].includes(p) ? p : 'stand', p === 'stand' ? 0.35 : 0.45);
   }
 
   go(p, dur) {
@@ -144,6 +148,7 @@ export class Locomotion {
         return r.pose;
       }
       case 'sit': return G.sitPose(t, this.tune.sit);
+      case 'sitFloor': return G.floorSitPose(t, this.tune.floor);
       case 'lean': return G.leanPose(t, this.tune.lean);
       case 'drag': return G.dragPose(t, this.dragV.x, this.dragV.y, this.tune.drag);
       default: return G.standPose();
@@ -216,6 +221,20 @@ export class Locomotion {
       }
     }
     return meas;
+  }
+
+  // 바닥 앉기 자세에서 가장 낮은 발바닥 위치(모델 단위). 창을 이 점이 바닥선에 닿게 내린다
+  floorFeetPoint(meas) {
+    const fp = G.floorSitPose(0, this.tune.floor);
+    let best = null;
+    for (const s of ['R', 'L']) {
+      const j = meas && meas.legs && meas.legs[s];
+      const q = fp.legs[s];
+      if (!j || !j.sole) continue;
+      const pt = C.transformPoint(j.sole, 2, [j.hip, j.knee, j.ankle], [q.hip, q.knee, q.ankle], [q.thighScale, q.shinScale, 1]);
+      if (!best || pt[1] < best[1]) best = pt;
+    }
+    return best ? [0, best[1]] : null;
   }
 
   // 기대기 자세에서의 팔꿈치 위치(모델 단위, 몸 기울기 전)

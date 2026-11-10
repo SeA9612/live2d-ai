@@ -83,10 +83,12 @@ function affine() {
 // ───── 불러오기 ─────
 async function load(info) {
   const key = JSON.stringify(info && [info.reason, info.appearance && info.appearance.id, info.appearance && info.appearance.manifest.importedAt,
-    info.motionSet && info.motionSet.id, info.motionSet && info.motionSet.manifest.importedAt, info.appearance && info.appearance.manifest.tuning]);
+    info.motionSet && info.motionSet.id, info.motionSet && info.motionSet.manifest.importedAt, info.appearance && info.appearance.manifest.tuning,
+    info.expressionsId || null]); // 표정 묶음만 바꾼 조합도 다시 불러온다
   if (key === S.loadKey) return; // 같은 내용 중복 알림
   S.loadKey = key;
   S.leanElbowU = null;
+  S.floorFeetU = null;
   const my = ++S.loading;
   S.info = info;
   if (S.model) { S.model.dispose(); S.model = null; S.ready = false; }
@@ -150,6 +152,9 @@ function anchorsDip() {
   const id = { dx: 0, dy: 0, rot: 0 };
   const P = (p, body = id) => { const [x, y] = toDip(p[0], p[1], body, false); return { x: Math.round(x), y: Math.round(y) }; };
   const out = { feet: P(a.feet), seat: P(a.seat), headTop: P(a.headTop || [0, S.ext.maxY]) };
+  // 바닥 앉기 발끝: 선 자세 측정으로 한 번만 계산(x는 발 기준점과 같게)
+  if (!S.floorFeetU && S.loco && S.loco.lastMeasure && S.loco.pose === 'stand') S.floorFeetU = S.loco.floorFeetPoint(S.loco.lastMeasure);
+  if (S.floorFeetU) out.floorFeet = { x: out.feet.x, y: P([a.feet[0], S.floorFeetU[1]]).y };
   // 기대기 팔꿈치: 로드 후 첫 측정으로 한 번만 계산(숨쉬기로 흔들려 계속 바뀌지 않게)
   if (!S.leanElbowU && S.loco && S.loco.lastMeasure && S.loco.pose === 'stand') S.leanElbowU = S.loco.leanElbowPoint(S.loco.lastMeasure);
   const elbow = S.leanElbowU || a.leanElbow;

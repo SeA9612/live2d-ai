@@ -48,7 +48,11 @@ function init(ctx) {
     return true;
   }
 
-  bus.on('tts.playing', () => { speaking = true; setState('speaking', bus.currentTurn); });
+  bus.on('tts.playing', (ev) => {
+    speaking = true;
+    // 이전 차례 음성이 재생되는 동안 새 차례가 생각 중이면 상태를 바꾸지 않는다.
+    if (!(inflight && ev.turnId !== undefined && ev.turnId !== inflight.turnId)) setState('speaking', bus.currentTurn);
+  });
   bus.on('tts.stopped', () => {
     speaking = false;
     // 오래된 차례의 대기 음성은 버린다.
@@ -61,9 +65,14 @@ function init(ctx) {
     }
     finishTurn(bus.currentTurn);
   });
+  let lastTtsErrorNoticeAt = 0;
   bus.on('tts.error', (ev) => {
     speaking = false;
-    chat('system', '목소리를 만들지 못했어요. 채팅으로 계속 이야기할게요.');
+    // 같은 안내를 답변마다 반복하지 않는다(10분에 한 번).
+    if (Date.now() - lastTtsErrorNoticeAt > 10 * 60_000) {
+      lastTtsErrorNoticeAt = Date.now();
+      chat('system', '목소리를 만들지 못했어요. 채팅으로 계속 이야기할게요.');
+    }
     finishTurn(ev.turnId);
   });
 
@@ -82,6 +91,8 @@ function init(ctx) {
   function finishTurn(turnId) {
     setTimeout(flushSystem, 0);
     if (bus.isStale(turnId)) return;
+    // 새 차례가 아직 답을 기다리는 중이면 '생각 중'을 덮지 않는다(B-06).
+    if (inflight && inflight.turnId === turnId) return;
     setState('done', turnId);
     setTimeout(() => {
       if (!bus.isStale(turnId) && !speaking && !inflight) setState('idle', turnId);
@@ -240,7 +251,8 @@ function init(ctx) {
         const r = await commands.tryHandle({ text, origin, turnId });
         if (r && r.handled) {
           if (bus.isStale(turnId)) return;
-          if (r.message) deliver(turnId, r.message, { source, kind: 'command' });
+          // 잊어줘 확인처럼 잊은 내용을 담은 답변은 기억에 남기지 않는다.
+          if (r.message) deliver(turnId, r.message, { source, kind: 'command', save: !r.noSave });
           else finishTurn(turnId);
           return;
         }
@@ -265,7 +277,10 @@ function init(ctx) {
     } catch (err) {
       if (err.kind === 'cancelled' || bus.isStale(turnId)) return;
       setState('error', turnId);
+      // 채팅 창뿐 아니라 캐릭터 말풍선에도 보이게 한다.
       chat('system', errorMessage(err));
+      bus.emitEvent('app.notice', { message: errorMessage(err), viaChat: true });
+      if (source === 'voice') speak(turnId, errorMessage(err)); // 음성으로 물었으면 음성으로도 알린다
       bus.emitEvent('llm.status', { error: err.kind || 'unknown', message: err.message });
       setTimeout(() => { if (!bus.isStale(turnId)) setState('idle', turnId); flushSystem(); }, DONE_HOLD_MS);
     }
@@ -299,11 +314,49 @@ function init(ctx) {
   }
 
   bus.on('user.text', (ev) => handleUserInput(ev.text, 'chat'));
+  // 음성에 답할지 판단 (docs/검수/1차-비교-토론.md "주변 말소리 대응 정책")
+  // 이름을 불렀거나, 대화가 이어지는 중이거나, 마이크 가까이서 또렷하게 말했거나, 명령이면 답한다.
+  // 그 밖의 원거리·배경 음성(TV, 다른 사람)은 무시한다. 호출어를 필수로 요구하지는 않는다.
+  const ENGAGED_MS = 90_000;
+  function shouldAnswerVoice(ev) {
+    if (ev.addressed) return 'addressed';
+    const last = Math.max(lastUserAt, lastReplyAt);
+    if (last && Date.now() - last < ENGAGED_MS) return 'engaged';
+    if (ev.nearField === true) return 'nearField';
+    if (ev.nearField === undefined) return 'nearField-unknown'; // 음성 쪽 판정이 없으면 예전처럼 답한다
+    const commands = mods().commands;
+    try { if (commands && commands.parse && commands.parse(ev.text)) return 'command'; } catch { /* 무시 */ }
+    return null;
+  }
+
   bus.on('voice.final', (ev) => {
     if (!settings.get('mic.enabled')) return; // 마이크 꺼짐: 음성 입력 무시
     if (ev.echoSuspected) return;
+    const why = shouldAnswerVoice(ev);
+    if (!why) {
+      bus.emitEvent('voice.ignored', { reason: 'ambient', nearFieldScore: ev.nearFieldScore });
+      if (!inflight && !speaking) setState('idle');
+      return;
+    }
     handleUserInput(ev.text, 'voice');
   });
+
+  // 사용자가 말하기 시작하면 '듣는 중' (답하는 중·생각 중에는 바꾸지 않는다)
+  bus.on('voice.speechStart', () => {
+    if (!settings.get('mic.enabled') || inflight || speaking) return;
+    setState('listening');
+  });
+  function leaveListening(delay) {
+    if (inflight || speaking) return;
+    setTimeout(() => { if (!inflight && !speaking) setState('idle'); }, delay);
+  }
+  bus.on('voice.speechEnd', (ev) => {
+    if (ev && ev.result === 'final') return; // 결과는 voice.final에서 처리
+    leaveListening(800);
+  });
+  // 마이크를 끄면 듣던 중인 발화는 이벤트 없이 버려지므로 여기서 듣기 상태를 푼다.
+  bus.on('voice.mic', (ev) => { if (ev && ev.on === false) leaveListening(0); });
+  bus.on('settings.changed', (ev) => { if (ev.key === 'mic.enabled' && ev.value === false) leaveListening(0); });
 
   // "그만 말해" / "잠깐만": 재생 중지, 진행 중인 답변 취소, 다음 말을 기다림
   bus.on('voice.stopKeyword', () => {

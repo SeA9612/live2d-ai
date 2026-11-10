@@ -51,3 +51,37 @@ test('아이콘 PNG 형식', () => {
   const raw = zlib.inflateSync(png.subarray(41, 41 + idatLen));
   assert.equal(raw.length, 16 * (16 * 4 + 1));
 });
+
+test('트레이 메뉴 맨 위에 "대화 창 열기"(PM-A D17)', () => {
+  const calls = [];
+  const t = buildTemplate(() => false, (...a) => calls.push(a));
+  assert.equal(t[0].id, 'chat');
+  assert.equal(t[0].label, '대화 창 열기');
+  t[0].click();
+  assert.deepEqual(calls[0], ['openChat']);
+});
+
+test('트레이 "대화 창 열기"는 ui.openChat을 낸다', () => {
+  const { EventEmitter } = require('events');
+  const bus = new EventEmitter();
+  const events = [];
+  bus.emitEvent = (type, p = {}) => { events.push(type); bus.emit(type, p); };
+  let template = null;
+  const fake = {
+    app: { quit() {} },
+    Tray: class { setContextMenu() {} setToolTip() {} on() {} isDestroyed() { return false; } },
+    Menu: { buildFromTemplate: (t) => { template = t; return {}; } },
+    nativeImage: { createFromBuffer: () => ({ addRepresentation() {} }), createEmpty: () => ({ addRepresentation() {} }) },
+  };
+  const orig = Module._load;
+  Module._load = function (req, ...rest) { return req === 'electron' ? fake : orig.call(this, req, ...rest); };
+  const p = require.resolve('../../app/main/tray');
+  delete require.cache[p];
+  delete require.cache[require.resolve('../../app/main/tray/icon')];
+  try {
+    const tray = require('../../app/main/tray');
+    tray.init({ bus, settings: { get: () => false, set() {} }, modules: {} });
+  } finally { Module._load = orig; delete require.cache[p]; }
+  template.find((x) => x.id === 'chat').click();
+  assert.deepEqual(events, ['ui.openChat']);
+});

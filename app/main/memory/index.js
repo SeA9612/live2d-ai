@@ -10,6 +10,13 @@ function init(ctx) {
   if (stats.corrupt || stats.duplicates) {
     bus.emitEvent('app.notice', { area: 'memory', message: `기억 파일 정리: 손상된 줄 ${stats.corrupt}개 건너뜀, 중복 ${stats.duplicates}개 제거` });
   }
+  for (const r of stats.recovered || []) {
+    const from = r.from === 'bak' ? '직전 사본(.bak)' : r.from === 'lost' ? '복구할 사본 없음 — 빈 상태로 시작' : `백업(${r.from.slice(7)})`;
+    bus.emitEvent('app.notice', {
+      area: 'memory',
+      message: `기억 파일 손상 복구: ${r.file} ← ${from}. 지우거나 잊은 항목은 삭제 기록에 따라 다시 뺐어요.${r.corruptCopy ? ' 손상본은 .corrupt로 남겨 둠.' : ''}`,
+    });
+  }
 
   // 버스 이벤트로도 쓸 수 있다(연결 규칙 §3 기억). 같은 차례를 함수와 이벤트로 이중 저장하지 말 것.
   bus.on('memory.saveTurn', (ev) => {

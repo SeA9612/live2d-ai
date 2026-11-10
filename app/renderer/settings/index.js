@@ -31,12 +31,29 @@ async function exists(url) {
   } catch { return false; }
 }
 
+// 화면 안에 적용하지 않은 변경이 있으면 그 화면이 이동을 막고 선택지를 보여 준다.
+// 사용자가 고른 뒤 'l2d-leave-ok'를 보내면, 하려던 이동(pendingPage)을 이어 가거나 창을 닫는다.
+let pendingPage = null;
+let currentPage = null;
+
 async function show(id) {
   if (!buttons[id]) id = 'general';
-  for (const [k, b] of Object.entries(buttons)) b.classList.toggle('on', k === id);
+  pendingPage = id;
   const url = `${id}.html`;
   frame.src = (await exists(url)) ? url : `missing.html?page=${encodeURIComponent(buttons[id].textContent)}`;
 }
+
+frame.addEventListener('load', () => {
+  if (pendingPage) currentPage = pendingPage;
+  pendingPage = null;
+  for (const [k, b] of Object.entries(buttons)) b.classList.toggle('on', k === currentPage);
+});
+
+window.addEventListener('message', (e) => {
+  if (!e.data || e.data.type !== 'l2d-leave-ok') return;
+  if (pendingPage && pendingPage !== currentPage) show(pendingPage);
+  else window.live2dai.rpc('ui.closeSettings');
+});
 
 const params = new URLSearchParams(location.search);
 show(params.get('page') || 'general');

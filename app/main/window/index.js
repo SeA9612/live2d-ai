@@ -18,6 +18,7 @@ function defaultAnchors(size) {
     feet: { x: size.width * 0.5, y: size.height * 0.97 },
     seat: { x: size.width * 0.5, y: size.height * 0.62 },
     leanElbow: { x: size.width * 0.68, y: size.height * 0.45 },
+    floorFeet: { x: size.width * 0.5, y: size.height * 0.78 }, // 바닥 앉기 자세의 발끝
   };
 }
 
@@ -107,6 +108,7 @@ function init(ctx) {
       getBounds, setPosition, anchors, getDisplays,
       setOpacity: (v) => win && !win.isDestroyed() && win.setOpacity(v),
       isHidden: () => hideReasons.size > 0,
+      hideReasons: () => [...hideReasons],
       isDragging: () => !!drag,
     },
   });
@@ -207,7 +209,7 @@ function init(ctx) {
     if (!fromChar(ev)) return;
     const a = ev.anchors || {};
     const valid = {};
-    for (const k of ['feet', 'seat', 'leanElbow']) {
+    for (const k of ['feet', 'seat', 'leanElbow', 'floorFeet']) {
       if (a[k] && Number.isFinite(a[k].x) && Number.isFinite(a[k].y)) valid[k] = { x: a[k].x, y: a[k].y };
     }
     caps = {
@@ -258,7 +260,7 @@ function init(ctx) {
     clearTimeout(persistTimer);
     if (!win || win.isDestroyed() || drag) return;
     const pose = placement.state.pose;
-    if (pose === 'sit' || pose === 'lean' || pose === 'transition') return; // 서 있는 자리만 저장
+    if (pose === 'sit' || pose === 'sitFloor' || pose === 'lean' || pose === 'transition') return; // 서 있는 자리만 저장
     const b = getBounds();
     const d = geo.displayForRect(getDisplays(), b);
     settings.set('window.bounds', { x: b.x, y: b.y, displayId: d ? d.id : null });
@@ -353,6 +355,8 @@ function init(ctx) {
     sendToBack,
     state,
     anchors,
+    // 지금 숨어 있는 이유: 'user'(숨어줘·트레이) | 'fullscreen'(전체화면 자동 숨김). 명령 답변이 솔직하도록 공개
+    getHideReasons: () => [...hideReasons],
     BASE_SIZE,
   };
 }

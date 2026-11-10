@@ -36,7 +36,7 @@ async function runOnce(base) {
   const early = handlers.get('parts.loadInfo')({});
   await mod.ready;
   const info = await early;
-  return { info, loads: events.filter((e) => e.type === 'parts.load'), handlers };
+  return { info, loads: events.filter((e) => e.type === 'parts.load'), handlers, ctx, events, mod };
 }
 
 function tmpBase() { return fs.mkdtempSync(path.join(os.tmpdir(), 'l2d-firstrun-')); }

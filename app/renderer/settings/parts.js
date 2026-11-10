@@ -1,5 +1,6 @@
 'use strict';
-// 외형·움직임 설정 화면(카테고리 1·2). rpc: parts.list / parts.select / parts.check / parts.import / parts.loadInfo
+// 외형·움직임 설정 화면(카테고리 1·2·12). rpc: parts.list / parts.select / parts.check / parts.import / parts.loadInfo
+//   조합: parts.comboSave / parts.comboApply / parts.comboDelete (페르소나·기억은 조합에 넣지 않는다)
 const api = window.live2dai;
 const $ = (id) => document.getElementById(id);
 const LEVEL = { full: '완전 호환', partial: '일부 호환', 'needs-setup': '설정 필요', invalid: '사용 불가' };
@@ -34,6 +35,21 @@ async function refresh() {
     d.onclick = () => m.ok && select({ motionSet: m.id });
     ms.appendChild(d);
   }
+  const ex = $('exprs');
+  ex.innerHTML = '';
+  const auto = el('div', `item${!state.selected.expressions ? ' on' : ''}`);
+  auto.appendChild(el('div', 'name', '자동'));
+  auto.appendChild(el('small', null, '움직임 묶음과 같은 이름의 표정 묶음을 씁니다.'));
+  auto.onclick = () => select({ expressions: '' });
+  ex.appendChild(auto);
+  for (const x of state.expressions || []) {
+    const d = el('div', `item${x.id === state.selected.expressions ? ' on' : ''}`);
+    d.appendChild(el('div', 'name', x.id));
+    d.appendChild(el('small', null, `표정 ${x.names.length}개: ${x.names.slice(0, 8).join(', ')}${x.names.length > 8 ? ' …' : ''}`));
+    d.onclick = () => select({ expressions: x.id });
+    ex.appendChild(d);
+  }
+  renderCombos(state.combos || []);
   if (!$('src').value) $('src').value = state.sourceDir || '';
   await check();
   await preview();
@@ -77,6 +93,51 @@ async function doImport(kind) {
   await refresh();
 }
 
+function renderCombos(list) {
+  const box = $('combos');
+  box.innerHTML = '';
+  if (!list.length) { box.appendChild(el('p', 'desc', '저장된 조합이 없어요.')); return; }
+  for (const c of list) {
+    const d = el('div', 'item');
+    d.style.cursor = 'default';
+    const n = el('div', 'name', c.name);
+    d.appendChild(n);
+    const parts = [`외형 ${c.appearance || '없음'}`, `움직임 ${c.motionSet || '없음'}`, `표정 ${c.expressions || '자동'}`];
+    if (c.voice) parts.push(`목소리 ${c.voice.engine || '-'}${c.voice.voiceId ? `/${c.voice.voiceId}` : ''}`);
+    d.appendChild(el('small', null, parts.join(' · ')));
+    const row = el('div', null);
+    row.style.marginTop = '6px';
+    const apply = el('button', 'btn', '불러오기');
+    apply.onclick = async () => {
+      const r = await api.rpc('parts.comboApply', { id: c.id });
+      $('comboMsg').textContent = r.ok ? `"${c.name}" 조합을 불러왔어요${r.voiceApplied ? '(목소리 포함)' : ''}. 성격과 기억은 그대로예요.` : `불러오지 못했어요: ${r.message}`;
+      await refresh();
+    };
+    const del = el('button', 'btn danger', '삭제');
+    del.style.marginLeft = '6px';
+    del.onclick = async () => {
+      if (!confirm(`"${c.name}" 조합을 지울까요? (외형·움직임 파일은 지우지 않아요)`)) return;
+      const r = await api.rpc('parts.comboDelete', { id: c.id });
+      $('comboMsg').textContent = r.ok ? `"${c.name}" 조합을 지웠어요.` : `지우지 못했어요: ${r.message}`;
+      await refresh();
+    };
+    row.appendChild(apply);
+    row.appendChild(del);
+    d.appendChild(row);
+    box.appendChild(d);
+  }
+}
+
+$('comboSave').onclick = async () => {
+  const name = $('comboName').value.trim();
+  if (!name) { $('comboMsg').textContent = '조합 이름을 넣어 주세요.'; return; }
+  const exists = (state.combos || []).some((c) => c.name === name);
+  if (exists && !confirm(`"${name}" 조합이 이미 있어요. 지금 조합으로 바꿀까요?`)) return;
+  const r = await api.rpc('parts.comboSave', { name, includeVoice: $('comboVoice').checked });
+  $('comboMsg').textContent = r.ok ? `"${name}" 조합을 저장했어요.` : `저장하지 못했어요: ${r.message}`;
+  if (r.ok) $('comboName').value = '';
+  await refresh();
+};
 $('recheck').onclick = check;
 $('impApp').onclick = () => doImport('appearance');
 $('impMotion').onclick = () => doImport('motionSet');

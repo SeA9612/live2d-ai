@@ -1,5 +1,5 @@
 // 설정 화면 미리보기: 캔버스 하나에 외형을 그려 둔다(기본 숨쉬기·깜빡임만).
-// 사용: L2DPreview.show(canvas, loadInfo) / L2DPreview.pose(canvas, 'walk'|'sit'|'lean'|'stand')
+// 사용: L2DPreview.show(canvas, loadInfo) / L2DPreview.pose(canvas, 'walk'|'sit'|'sitFloor'|'lean'|'stand')
 import { startFramework, CharModel } from './live2d.js';
 import { loadModelFiles } from './loader.js';
 import { Behavior } from './behavior.js';

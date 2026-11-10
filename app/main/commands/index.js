@@ -193,9 +193,10 @@ function init(ctx, deps = {}) {
     'window.scale': async (args) => {
       if (!winMod()) return notReady('크기 조절');
       const cur = Number(settings.get('window.scale')) || 1;
-      const f = args.dir === 'down' ? 0.85 : 1.15;
-      const next = Math.round(Math.min(3, Math.max(0.3, cur * f)) * 100) / 100;
-      if (next === cur) return ok(args.dir === 'down' ? '[동작:tilt] 이보다 더 작아질 수는 없어.' : '[동작:tilt] 이보다 더 커질 수는 없어.');
+      const dir = args.dir === 'down' ? 'down' : 'up';
+      const { next, undo } = nextScale(cur, dir);
+      if (next === cur) return ok(dir === 'down' ? '[동작:tilt] 이보다 더 작아질 수는 없어.' : '[동작:tilt] 이보다 더 커질 수는 없어.');
+      if (!undo) scaleSteps.push({ dir, from: cur, to: next });
       const p = placement();
       if (p && p.setScale) return relay(p.setScale(next), `[동작:nod] ${args.dir === 'down' ? '조금 작아졌어' : '조금 커졌어'}. (${Math.round(next * 100)}%)`);
       settings.set('window.scale', next);
@@ -214,9 +215,19 @@ function init(ctx, deps = {}) {
     'window.show': async () => {
       const p = placement();
       const msg = '[감정:joy][동작:wave] 짠, 다시 나왔어!';
-      if (p && p.show) return relay(p.show(), msg);
-      if (!winMod()) return notReady('다시 나오기');
-      settings.set('window.hidden', false);
+      if (!p || !p.show) {
+        if (!winMod()) return notReady('다시 나오기');
+        settings.set('window.hidden', false);
+      } else {
+        const r = await p.show();
+        if (r && r.ok === false) return bad(r.message || '나오지 못했어.');
+      }
+      // 사용자 숨김을 풀어도 전체화면 등 다른 이유로 계속 안 보이면 그대로 말한다(PM-A D10)
+      const still = otherHideReasons();
+      if (still.includes('fullscreen')) {
+        return ok('[감정:worry] 지금은 전체화면이라 숨어 있어. 전체화면이 끝나면 나올게. 전체화면 중에도 보이게 하려면 설정에서 바꿀 수 있어.');
+      }
+      if (still.length) return ok('[감정:worry] 지금은 다른 이유로 숨어 있어서 바로 나올 수가 없어. 조금 뒤에 다시 불러 줘.');
       return ok(msg);
     },
 
@@ -228,6 +239,7 @@ function init(ctx, deps = {}) {
       const me = charRect();
       const target = pickSeat(wins, me);
       if (!target) {
+        // 캐릭터 아래에 창이 없으면 바닥(작업 표시줄 위)에 앉는다
         if (p.sitFloor) return relay(p.sitFloor(), '[동작:nod] 여기 바닥에 앉아 있을게.');
         return bad('앉을 수 있는 창이 안 보여. 창이 하나 열려 있으면 그 위에 앉을 수 있어.');
       }
@@ -414,9 +426,9 @@ function init(ctx, deps = {}) {
       const deleted = (r && r.deleted) || [];
       if (deleted.length) {
         const list = deleted.slice(0, 3).map((d) => `"${d.text}"`).join(', ');
-        return ok(`[동작:nod] 잊었어: ${list}${deleted.length > 3 ? ` 외 ${deleted.length - 3}개` : ''}. 앞으로 "${query}" 관련 지난 대화도 쓰지 않을게.`);
+        return { ...ok(`[동작:nod] 잊었어: ${list}${deleted.length > 3 ? ` 외 ${deleted.length - 3}개` : ''}. 앞으로 "${query}" 관련 지난 대화도 쓰지 않을게.`), noSave: true };
       }
-      return ok(`[동작:nod] 따로 기억해 둔 건 없었어. 대신 "${query}" 관련 지난 대화는 앞으로 쓰지 않을게.`);
+      return { ...ok(`[동작:nod] 따로 기억해 둔 건 없었어. 대신 "${query}" 관련 지난 대화는 앞으로 쓰지 않을게.`), noSave: true };
     },
   };
 
@@ -452,15 +464,44 @@ function init(ctx, deps = {}) {
     return ok(`[동작:nod] ${hits.map((t) => t.text).join(', ')} 타이머 취소했어.`);
   }
 
-  // 캐릭터 아래(가로로 겹치는) 창 중 가장 앞의 것, 없으면 가로로 가장 가까운 창
+  // 캐릭터 아래(가로로 겹치는) 창 중 가장 앞의 것. 없으면 null → 바닥에 앉기(PM-A D6).
+  // 바닥 앉기가 없는(placement.sitFloor 없음) 경우에만 가로로 가장 가까운 창으로 간다.
   function pickSeat(wins, me) {
     if (!wins.length) return null;
     if (!me) return null;
     const cx = me.x + me.width / 2;
     const over = wins.filter((w) => w.rect.x <= cx && cx <= w.rect.x + w.rect.width).sort((a, b) => (a.z || 0) - (b.z || 0));
     if (over.length) return over[0];
+    const p = placement();
+    if (p && p.sitFloor) return null;
     const dist = (w) => Math.min(Math.abs(w.rect.x - cx), Math.abs(w.rect.x + w.rect.width - cx));
     return [...wins].sort((a, b) => dist(a) - dist(b))[0];
+  }
+
+  // 'user' 말고 남은 숨김 이유(전체화면 등). 창 팀 getHideReasons → state().hideReasons 순
+  function otherHideReasons() {
+    const w = winMod();
+    let list = [];
+    try {
+      if (w && w.getHideReasons) list = w.getHideReasons() || [];
+      else if (w && w.state) list = (w.state() || {}).hideReasons || [];
+    } catch { list = []; }
+    return list.filter((r) => r !== 'user');
+  }
+
+  // 크기 단계: 바로 앞 명령의 반대 방향이면 그 전 크기로 정확히 되돌린다(85% → 100%, PM-A D11).
+  // 그 밖에는 15%씩, 0.3~3배로 제한. 다른 경로(Ctrl+휠·설정)로 크기가 바뀌었으면 기록을 버린다.
+  const scaleSteps = [];
+  function nextScale(cur, dir) {
+    const top = scaleSteps[scaleSteps.length - 1];
+    if (top && top.to !== cur) scaleSteps.length = 0;
+    const last = scaleSteps[scaleSteps.length - 1];
+    if (last && last.dir !== dir) {
+      scaleSteps.pop(); // 남은 기록의 끝(to)은 되돌린 크기(last.from)와 같아 계속 이어진다
+      return { next: last.from, undo: true };
+    }
+    const f = dir === 'down' ? 0.85 : 1.15;
+    return { next: Math.round(Math.min(3, Math.max(0.3, cur * f)) * 100) / 100, undo: false };
   }
 
   // 캐릭터 가운데가 창의 왼쪽·오른쪽 가장자리 근처(캐릭터 폭의 0.75배 안)이고 세로로 겹치면 "옆에 있음"
@@ -551,7 +592,9 @@ function init(ctx, deps = {}) {
   }
 
   function done(r) {
-    return r.message ? { handled: true, ok: r.ok, message: r.message } : { handled: true, ok: r.ok };
+    const out = r.message ? { handled: true, ok: r.ok, message: r.message } : { handled: true, ok: r.ok };
+    if (r.noSave) out.noSave = true; // 기억에 남기지 않을 답변(예: 잊어줘 확인)
+    return out;
   }
 
   // ───── 대화 조율이 부르는 입구 ─────

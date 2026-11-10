@@ -10,6 +10,7 @@ import numpy as np
 
 from . import text as T
 from .vad import SileroStream, Segmenter, SR
+from .nearfield import NearField
 
 log = logging.getLogger("pipeline")
 
@@ -79,6 +80,7 @@ class Pipeline:
         self.names = []
         self.partials = True
         self.tts = TtsState()
+        self.near = NearField()        # 근거리 판정(보정값은 브리지가 config로 준다)
         self.cur = None                # 현재 발화 정보
         self.busy = 0                  # 대기 중인 디코딩 수
         self.futures = set()
@@ -149,6 +151,7 @@ class Pipeline:
                 seg, audio = ev[1], ev[2]
                 info = dict(self.cur or {"seg_id": seg["seg_id"], "t0": now, "during_tts": False})
                 info["during_tts"] = info.get("during_tts") or self.tts.active(ECHO_TAIL_MS)
+                info["level"] = seg.get("level")
                 self.emit({"type": "vad", "event": "speech_end", "epoch": self.epoch,
                            "seg_id": seg["seg_id"], "dur_ms": seg["dur_ms"]})
                 self._decode("final", info, audio, now, seg["speech_ms"])
@@ -239,4 +242,5 @@ class Pipeline:
                 "echo_suspected": echo, "echo_score": round(echo_sc, 1),
                 "addressed": T.is_addressed(txt, [v for n in self.names for v in T.name_variants(n)]),
             },
+            "near_field": self.near.judge(info.get("level")) if kind == "final" else None,
         }

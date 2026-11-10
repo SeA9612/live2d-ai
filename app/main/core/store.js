@@ -28,11 +28,12 @@ function writeJson(file, obj) {
 }
 
 // 본 파일이 손상되었으면 .bak에서 복구한다. 둘 다 없으면 fallback.
+// 메모장 등으로 고치며 붙은 UTF-8 BOM은 무시한다.
 function readJson(file, fallback) {
   for (const f of [file, `${file}.bak`]) {
     try {
       if (!fs.existsSync(f)) continue;
-      const obj = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const obj = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
       if (f !== file) {
         try { writeJson(file, obj); } catch { /* 복구 기록 실패 무시 */ }
       }

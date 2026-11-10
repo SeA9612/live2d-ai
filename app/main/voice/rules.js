@@ -13,6 +13,25 @@
 const FOLLOWUP_MS = 8000;       // 캐릭터가 말을 마친 뒤 이 시간 안의 발화는 이름이 없어도 대화로 본다
 const HOLD_MAX_MS = 60000;      // 재생 종료 신호가 오지 않을 때 보관 발화를 내보내는 한도
 
+const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+
+// 사이드카 결과의 near_field → voice.final 필드. 정보가 없으면(구버전·STT 전용 시험) 근거리 아님 0점.
+function nearFieldOf(m) {
+  const n = m && m.near_field;
+  if (!n || typeof n !== 'object' || n.basis === 'none') {
+    return { nearField: false, nearFieldScore: 0, info: null };
+  }
+  const score = Math.min(1, Math.max(0, num(n.score) ?? 0));
+  return {
+    nearField: !!n.near,
+    nearFieldScore: score,
+    info: {
+      speechDbfs: num(n.speech_dbfs), noiseDbfs: num(n.noise_dbfs), snrDb: num(n.snr_db),
+      refDbfs: num(n.ref_dbfs), threshold: num(n.threshold), calibrated: !!n.calibrated,
+    },
+  };
+}
+
 class TranscriptGate {
   constructor({ now = () => Date.now() } = {}) {
     this.now = now;
@@ -70,6 +89,7 @@ class TranscriptGate {
   finalEvent(m, duringTts) {
     const f = m.flags || {};
     const followUp = !this.playing && this.lastSpeechEnd > 0 && this.now() - this.lastSpeechEnd < FOLLOWUP_MS;
+    const nf = nearFieldOf(m);
     return {
       text: m.text,
       source: 'voice',
@@ -81,6 +101,10 @@ class TranscriptGate {
       epoch: m.epoch,
       segId: m.seg_id,
       latencyMs: m.latency_ms,
+      // 근거리 음성 판정(B-05). 답할지는 대화 계층이 addressed || engaged || nearField || command 로 정한다.
+      nearField: nf.nearField,
+      nearFieldScore: nf.nearFieldScore,
+      nearFieldInfo: nf.info,
     };
   }
 
@@ -100,4 +124,4 @@ class TranscriptGate {
   }
 }
 
-module.exports = { TranscriptGate, FOLLOWUP_MS, HOLD_MAX_MS };
+module.exports = { TranscriptGate, nearFieldOf, FOLLOWUP_MS, HOLD_MAX_MS };

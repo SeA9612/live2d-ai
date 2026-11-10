@@ -21,6 +21,7 @@ function init(ctx) {
   const pageWins = new Map();
   let tickTimer = null;
   let starting = null;
+  let startSeq = 0;
   let sourceId = null;
 
   ipc.allowToRenderer('screen.observation');
@@ -67,9 +68,12 @@ function init(ctx) {
       target = list.find((d) => d.id === saved) || list.find((d) => d.primary) || list[0];
     }
     if (!target) return { ok: false, reason: 'no_display' };
+    const mySeq = ++startSeq;
     starting = (async () => {
       destroyCapture();
       const src = await findSource(target.id);
+      // 화면을 찾는 동안 "그만 봐"가 오면 시작하지 않는다(시작 직후 중지 경쟁).
+      if (mySeq !== startSeq) return { ok: false, reason: 'cancelled', message: '화면 보기를 멈췄어요.' };
       if (!src) return { ok: false, reason: 'source_not_found', message: '이 모니터의 화면을 가져올 수 없어요.' };
       const { token } = core.begin({ displayId: target.id, label: target.name });
       sourceId = src.id;
@@ -84,6 +88,7 @@ function init(ctx) {
   }
 
   function stop(reason = 'user') {
+    startSeq++; // 진행 중인 시작을 무효화
     const was = core.end(reason);
     sourceId = null;
     clearInterval(tickTimer);

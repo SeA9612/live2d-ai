@@ -173,6 +173,7 @@ function defaultTuning() {
     fit: { heightFrac: 0.72, feetFrac: 0.97 },
     walk: { duty: 0.6, baseHz: 1.7, minHz: 0.9, maxHz: 2.6, strideMin: 0.04, strideMax: 0.16, lift: 0.045, bob: 0.006, kneeLift: 14, turnAngleX: 14, turnBodyX: 6, armSwing: 5, startSec: 0.18, stopSec: 0.3 },
     sit: { thighScale: 0.5, thighSpread: 6, shinSwing: 6, shinHz: 0.35, bodyLean: 3, handsLap: 26, upperIn: 6 },
+    floor: { thighScale: 0.3, shinScale: 0.42, thighSpread: 16, kneeIn: 12, upperIn: 4, handsLap: 22, bodyLean: 2, skirt: 0.6, swayHz: 0.22 },
     lean: { tilt: 7, upperOut: 52, foreUp: 118, legCross: 0.0, hipShift: 0.01 },
     drag: { flail: 14, legSwing: 10 },
   };

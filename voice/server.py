@@ -194,7 +194,11 @@ class Server:
                 self.pipe.set_names(p["names"])
             if "partials" in p:
                 self.pipe.partials = bool(p["partials"])
-            return {"names": self.pipe.names, "partials": self.pipe.partials}
+            if "near_field" in p:
+                self.pipe.near.configure(p["near_field"])
+            return {"names": self.pipe.names, "partials": self.pipe.partials,
+                    "near_field": {"history_len": len(self.pipe.near.history),
+                                   "sensitivity": self.pipe.near.sensitivity}}
         if method == "mic_state":
             return self.pipe.set_mic(bool(p.get("on")), int(p.get("epoch", 0)))
         if method == "shutdown":

@@ -10,6 +10,31 @@ const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000];
 const STABLE_MS = 60000;         // 이만큼 살아 있었으면 재시작 횟수를 초기화
 const LISTEN_TIMEOUT_MS = 30000;
 
+// 음성 보조 폴더(voice/) 찾기. 실행 폴더(LIVE2D_AI_BASE·exe 폴더)가 아니라 앱 코드 기준이다.
+// 순서: 1) 지정값(환경 변수 LIVE2DAI_VOICE_DIR 또는 설정) — 있으면 그대로(없어도 그 경로로 실패 안내)
+//       2) 앱 코드 옆 <코드 루트>/voice (패키지면 app.asar → app.asar.unpacked: 파이썬은 asar 안을 못 읽음)
+//       3) process.resourcesPath/voice (electron-builder extraResources로 넣은 경우)
+//       4) 실행 폴더/voice (예전 배치 호환, server.py가 있을 때만)
+function resolveVoiceDir({
+  override = null,
+  env = process.env,
+  codeRoot = path.resolve(__dirname, '..', '..', '..'),
+  resourcesPath = process.resourcesPath,
+  baseDir = null,
+  exists = fs.existsSync,
+} = {}) {
+  const forced = override || env.LIVE2DAI_VOICE_DIR;
+  if (forced) return { dir: path.resolve(forced), source: override ? 'setting' : 'env' };
+  const unpack = (p) => p.replace(/([\\/])app\.asar(?=[\\/]|$)/, '$1app.asar.unpacked');
+  const cands = [
+    { dir: unpack(path.join(codeRoot, 'voice')), source: 'code' },
+    resourcesPath ? { dir: path.join(resourcesPath, 'voice'), source: 'resources' } : null,
+    baseDir ? { dir: path.join(baseDir, 'voice'), source: 'base' } : null,
+  ].filter(Boolean);
+  for (const c of cands) if (exists(path.join(c.dir, 'server.py'))) return c;
+  return cands[0];
+}
+
 class Sidecar extends EventEmitter {
   constructor({ voiceDir, python, args = [], env = {} }) {
     super();
@@ -33,7 +58,10 @@ class Sidecar extends EventEmitter {
     this.stopping = false;
     if (this.proc) return;
     if (!this.available()) {
-      this.emit('failed', new Error(`음성 보조 프로그램이 설치되지 않았습니다(voice/setup.ps1 실행 필요): ${this.python}`));
+      const err = new Error('음성 보조 프로그램이 설치되지 않았습니다(voice\\setup.ps1 실행 필요)');
+      err.code = 'NOT_INSTALLED';
+      err.detail = fs.existsSync(path.join(this.voiceDir, 'server.py')) ? this.python : this.voiceDir;
+      this.emit('failed', err);
       return;
     }
     const startedAt = Date.now();
@@ -82,7 +110,10 @@ class Sidecar extends EventEmitter {
       if (this.stopping) return;
       if (Date.now() - startedAt > STABLE_MS) this.restarts = 0;
       if (this.restarts >= BACKOFF_MS.length) {
-        this.emit('failed', new Error(`음성 보조 프로그램이 계속 종료됩니다(코드 ${code}). ${this.logTail.slice(-3).join(' / ')}`));
+        const err = new Error(`음성 보조 프로그램이 계속 종료됩니다(코드 ${code})`);
+        err.code = 'CRASHED';
+        err.detail = this.logTail.slice(-3).join(' / ');
+        this.emit('failed', err);
         return;
       }
       const wait = BACKOFF_MS[this.restarts++];
@@ -114,4 +145,4 @@ class Sidecar extends EventEmitter {
   }
 }
 
-module.exports = { Sidecar, BACKOFF_MS };
+module.exports = { Sidecar, BACKOFF_MS, resolveVoiceDir };

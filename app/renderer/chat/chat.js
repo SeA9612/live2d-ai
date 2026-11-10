@@ -31,7 +31,7 @@ api.on((ev) => {
   else if (ev.type === 'char.state') stateEl.textContent = STATE_LABEL[ev.state] || ev.state;
   else if (ev.type === 'voice.partial') stateEl.textContent = `듣는 중: ${ev.text}`;
   else if (ev.type === 'settings.changed') { settings[ev.key] = ev.value; renderPills(); }
-  else if (ev.type === 'app.notice' || ev.type === 'memory.notice') add('system', ev.message || ev.text || '');
+  else if ((ev.type === 'app.notice' && !ev.viaChat) || ev.type === 'memory.notice') add('system', ev.message || ev.text || '');
 });
 
 document.getElementById('f').onsubmit = (e) => {
@@ -43,5 +43,13 @@ document.getElementById('f').onsubmit = (e) => {
   t.value = '';
 };
 
-api.rpc('chat.history').then((h) => h.forEach((m) => add(m.role, m.text)));
+api.rpc('chat.history').then((h) => {
+  const hasPast = h.some((x) => x.past);
+  if (hasPast) add('system', '— 지난 대화 —');
+  let nowShown = false;
+  for (const m of h) {
+    if (hasPast && !m.past && !nowShown) { add('system', '— 지금 —'); nowShown = true; }
+    add(m.role, m.text, m.source);
+  }
+});
 api.rpc('settings.all').then((s) => { settings = s; renderPills(); });

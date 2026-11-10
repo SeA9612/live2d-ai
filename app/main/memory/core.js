@@ -12,6 +12,11 @@ const { parseMemoryIntent } = require('./intent');
 const DIRS = { records: '대화기록', summaries: '대화요약', longTerm: '장기기억', forgotten: '잊은항목', backup: '백업', persona: '페르소나' };
 const LONG_FILE = path.join(DIRS.longTerm, 'items.json');
 const TOMB_FILE = path.join(DIRS.forgotten, 'tombstones.json');
+// 삭제·잊기 이력(추가 전용, fsync). 손상 복구(.bak·백업/) 뒤 다시 적용해 지운 항목이 되살아나지 않게 한다.
+// 원문은 남기지 않는다: 항목 id, 잊은 항목 기록(핵심어·숫자 묶음·원문 해시)만.
+const DEL_LOG = path.join(DIRS.longTerm, '삭제기록.jsonl');
+const BACKUP_FILES = { long: '장기기억.json', tomb: '잊은항목.json', log: '삭제기록.jsonl' };
+const QUOTE_MIN = 4; // 이보다 짧은 장기 기억은 "그대로 인용" 판정에 쓰지 않는다(지나친 가림 방지)
 const BACKUP_KEEP = 7;
 const SUMMARY_CHUNK = 20; // 이만큼 쌓이면 요약
 const SUMMARY_KEEP_RECENT = 10; // 최근 차례는 요약하지 않고 원문으로 둔다
@@ -33,6 +38,29 @@ function looksBinary(s) {
   return /^data:/i.test(s) || /[A-Za-z0-9+/=]{800,}/.test(s);
 }
 
+function hashOf(s) {
+  return crypto.createHash('sha256').update(s).digest('hex').slice(0, 32);
+}
+
+// 원문 해시: 띄어쓰기·문장부호를 뺀 형태 기준. { h, n } (n = 글자 수)
+function textHash(str) {
+  const c = text.compact(str);
+  return { h: hashOf(c), n: c.length };
+}
+
+// .bak 등 보조 사본을 원자적으로 덮어쓴다(store.writeAtomic은 .bak.bak을 만들므로 쓰지 않음).
+function writeRawAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, file);
+}
+
 function createMemory({ paths, bus, now = () => Date.now() }) {
   const emit = (type, payload) => { if (bus) bus.emitEvent(type, payload); };
 
@@ -41,6 +69,8 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   let summaries = [];
   let items = []; // 장기 기억
   let tombs = []; // 잊은 항목
+  let delLog = []; // 삭제·잊기 이력(삭제기록.jsonl)
+  let quoteState = null; // 잊은 장기 기억 원문 인용 판정 캐시(항목·잊은 항목이 바뀌면 비움)
   let summarizer = null;
   let summarizing = null;
   let problem = null; // { dir, error }
@@ -151,9 +181,123 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     }
     summaries.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     try { store.cleanupTemps(abs(DIRS.longTerm)); store.cleanupTemps(abs(DIRS.forgotten)); } catch { /* 무시 */ }
-    items = dedupe(store.readJson(abs(LONG_FILE), []));
-    tombs = dedupe(store.readJson(abs(TOMB_FILE), []));
+    const longRead = readJsonState(LONG_FILE, BACKUP_FILES.long);
+    const tombRead = readJsonState(TOMB_FILE, BACKUP_FILES.tomb);
+    items = dedupe(longRead.data);
+    tombs = dedupe(tombRead.data);
+    delLog = readDelLog();
+    const changed = applyDelLog();
+    quoteState = null;
+    const recovered = (r) => r.from !== 'main' && r.from !== 'none';
+    stats.recovered = [longRead, tombRead].filter(recovered)
+      .map((r) => ({ file: r.rel, from: r.from, corruptCopy: r.corruptCopy || null }));
+    // 복구했거나 이력을 적용해 내용이 바뀌었으면 본 파일을 다시 쓴다(쓸 수 없으면 대기).
+    if (recovered(longRead) || changed.long) { dropCorruptMain(longRead); writeJsonState('long'); }
+    if (recovered(tombRead) || changed.tomb) { dropCorruptMain(tombRead); writeJsonState('tomb'); }
+    if (recovered(longRead)) scrubCopies();
     return stats;
+  }
+
+  // JSON 상태 파일 읽기. 본 파일 → .bak → (본 파일이 손상됐을 때만) 백업/ 최신 날짜부터.
+  // 손상된 본 파일은 .corrupt 사본으로 남긴다. 반환 { rel, data, from, corruptCopy }
+  // from: 'main' | 'none'(파일 없음) | 'bak' | 'backup:YYYY-MM-DD' | 'lost'(복구 원본 없음)
+  function readJsonState(rel, backupName) {
+    const file = abs(rel);
+    const parse = (f) => {
+      const obj = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (!Array.isArray(obj)) throw new Error('배열이 아님');
+      return obj;
+    };
+    let corrupt = false;
+    let corruptCopy = null;
+    if (fs.existsSync(file)) {
+      try { return { rel, data: parse(file), from: 'main' }; } catch {
+        corrupt = true;
+        try {
+          corruptCopy = `${file}.corrupt`;
+          if (fs.existsSync(corruptCopy)) corruptCopy = `${file}.${Date.now()}.corrupt`;
+          fs.copyFileSync(file, corruptCopy);
+        } catch { corruptCopy = null; }
+      }
+    }
+    const bak = `${file}.bak`;
+    if (fs.existsSync(bak)) {
+      try { return { rel, data: parse(bak), from: 'bak', corruptCopy, corrupt }; } catch { corrupt = true; }
+    }
+    if (!corrupt) return { rel, data: [], from: 'none' };
+    for (const day of backupDays().reverse()) {
+      const f = abs(path.join(DIRS.backup, day, backupName));
+      try { if (fs.existsSync(f)) return { rel, data: parse(f), from: `backup:${day}`, corruptCopy, corrupt }; } catch { /* 다음 */ }
+    }
+    return { rel, data: [], from: 'lost', corruptCopy, corrupt };
+  }
+
+  // 손상된 본 파일을 지운 뒤 다시 쓴다. 그대로 두면 writeJson이 손상본을 .bak으로 복사해 멀쩡한 .bak을 덮는다.
+  function dropCorruptMain(r) {
+    if (!r.corrupt) return;
+    try { fs.rmSync(abs(r.rel), { force: true }); } catch { /* 무시 */ }
+  }
+
+  function backupDays() {
+    try {
+      return fs.readdirSync(abs(DIRS.backup)).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort();
+    } catch { return []; }
+  }
+
+  // 삭제 이력: 본 파일 + 백업/ 사본(본 파일이 통째로 없어져도 백업 시점까지는 남도록)을 합친다.
+  function readDelLog() {
+    const seen = new Set();
+    const out = [];
+    for (const f of [abs(DEL_LOG), ...backupDays().map((d) => abs(path.join(DIRS.backup, d, BACKUP_FILES.log)))]) {
+      out.push(...jsonl.readLines(f, seen).items);
+    }
+    out.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    return out;
+  }
+
+  // 이력을 현재 상태에 적용: 지운 id 제거, 잊은 항목 복원(되돌린 것 제외), 잊은 항목에 걸리는 옛 장기 기억 제거.
+  function applyDelLog() {
+    const deletedIds = new Set();
+    const logTombs = new Map();
+    const unforgot = new Set();
+    for (const e of delLog) {
+      if (e.type === 'delete' || e.type === 'forget') for (const id of e.itemIds || []) deletedIds.add(id);
+      if (e.type === 'forget' && e.tomb && e.tomb.id) logTombs.set(e.tomb.id, e.tomb);
+      if (e.type === 'unforget' && e.tombId) unforgot.add(e.tombId);
+    }
+    const nItems = items.length;
+    const tombKey = tombs.map((t) => t.id).join(',');
+    const have = new Set(tombs.map((t) => t.id));
+    for (const [id, t] of logTombs) if (!have.has(id)) tombs.push(t);
+    tombs = tombs.filter((t) => !unforgot.has(t.id));
+    items = items.filter((i) => !deletedIds.has(i.id));
+    // 잊기 전에 만든 장기 기억이 복구본에 남아 있으면 제거(잊기 시점 이후 새로 기억한 것은 유지)
+    items = items.filter((i) => !isForgottenText(i.text, i.createdAt));
+    return { long: items.length !== nItems, tomb: tombs.map((t) => t.id).join(',') !== tombKey };
+  }
+
+  function logDeletion(entry) {
+    const e = { id: newId('d'), ts: now(), ...entry };
+    delLog.push(e);
+    appendRel(DEL_LOG, e);
+  }
+
+  // 지운 장기 기억이 .bak·백업/ 사본에 원문으로 남지 않게 정리한다(대화에는 원래 쓰이지 않지만 개인정보 보호).
+  function scrubCopies() {
+    if (problem) return;
+    const deletedIds = new Set();
+    for (const e of delLog) for (const id of e.itemIds || []) deletedIds.add(id);
+    const keep = (arr) => arr.filter((i) => i && !deletedIds.has(i.id) && !isForgottenText(i.text, i.createdAt));
+    const targets = [abs(`${LONG_FILE}.bak`), ...backupDays().map((d) => abs(path.join(DIRS.backup, d, BACKUP_FILES.long)))];
+    for (const f of targets) {
+      try {
+        if (!fs.existsSync(f)) continue;
+        const arr = JSON.parse(fs.readFileSync(f, 'utf8'));
+        if (!Array.isArray(arr)) continue;
+        const kept = keep(arr);
+        if (kept.length !== arr.length) writeRawAtomic(f, JSON.stringify(kept, null, 2));
+      } catch { /* 읽을 수 없는 사본은 건드리지 않음 */ }
+    }
   }
 
   function dedupe(arr) {
@@ -182,7 +326,41 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     return false;
   }
 
-  function recordForgotten(r) { return isForgottenText(r.text, r.ts); }
+  // 잊은 장기 기억 원문을 그대로 인용한 캐릭터 답변인지(잊은 시점 이후 기록 포함).
+  // 규칙: 캐릭터(assistant) 기록만 대상. 띄어쓰기·문장부호를 뺀 형태로 지운 장기 기억 원문 전체(4글자 이상)를
+  // 포함하면 가린다. 사용자가 잊은 뒤 직접 다시 말한 내용은 가리지 않는다. 같은 원문을 다시 "기억해줘"로
+  // 저장했다면(현재 장기 기억에 있음) 그 원문은 가리지 않는다.
+  function quoteIndex() {
+    if (quoteState) return quoteState;
+    const live = new Set(items.map((i) => textHash(i.text).h));
+    const byLen = new Map(); // n → Set(h)
+    for (const t of tombs) {
+      for (const q of t.itemHashes || []) {
+        if (!q || !q.h || !(q.n >= QUOTE_MIN) || live.has(q.h)) continue;
+        if (!byLen.has(q.n)) byLen.set(q.n, new Set());
+        byLen.get(q.n).add(q.h);
+      }
+    }
+    quoteState = { byLen, cache: new Map() };
+    return quoteState;
+  }
+
+  function quotesForgotten(r) {
+    if (r.role !== 'assistant') return false;
+    const qs = quoteIndex();
+    if (!qs.byLen.size) return false;
+    if (r.id && qs.cache.has(r.id)) return qs.cache.get(r.id);
+    const c = text.compact(r.text);
+    let hit = false;
+    for (const [n, set] of qs.byLen) {
+      for (let i = 0; !hit && i + n <= c.length; i++) if (set.has(hashOf(c.slice(i, i + n)))) hit = true;
+      if (hit) break;
+    }
+    if (r.id) qs.cache.set(r.id, hit);
+    return hit;
+  }
+
+  function recordForgotten(r) { return isForgottenText(r.text, r.ts) || quotesForgotten(r); }
 
   function summaryForgotten(s) {
     if (s.empty || !s.text) return true;
@@ -245,6 +423,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
       const copies = [
         [LONG_FILE, '장기기억.json'],
         [TOMB_FILE, '잊은항목.json'],
+        [DEL_LOG, BACKUP_FILES.log],
         [path.join(DIRS.persona, '현재.txt'), '페르소나.txt'],
         [path.join(DIRS.persona, '현재.meta.json'), '페르소나.meta.json'],
       ];
@@ -373,6 +552,9 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const item = { id: newId('k'), text: clean.slice(0, 2000), createdAt: ts, updatedAt: ts, sourceTurnId };
     items.push(item);
     const saved = writeJsonState('long');
+    quoteState = null;
+    // 잊었던 원문을 다시 기억시켰다면 그 원문을 인용한 답변도 다시 쓰일 수 있으므로 색인을 새로 만든다.
+    if (tombs.some((x) => (x.itemHashes || []).some((q) => q.h === textHash(clean).h))) rebuildIndex();
     backupIfNeeded();
     return { ...item, saved };
   }
@@ -387,6 +569,7 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     item.text = clean.slice(0, 2000);
     item.updatedAt = now();
     writeJsonState('long');
+    quoteState = null;
     return { ...item };
   }
 
@@ -394,7 +577,11 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const before = items.length;
     items = items.filter((i) => i.id !== id);
     if (items.length === before) return false;
+    // 이력을 먼저 남긴다(fsync). 본 파일이 나중에 손상돼 .bak·백업에서 복구돼도 이 id는 다시 빠진다.
+    logDeletion({ type: 'delete', itemIds: [id] });
     writeJsonState('long');
+    scrubCopies();
+    quoteState = null;
     return true;
   }
 
@@ -409,12 +596,17 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     // 지운 장기 기억의 구체적 값(날짜·번호 등)도 원문에서 가린다. 원문 전체는 남기지 않는다.
     const phrases = [];
     for (const i of hit) for (const p of text.numberPhrases(i.text)) if (!phrases.includes(p)) phrases.push(p);
-    const tomb = { id: newId('f'), query: q, terms, phrases, createdAt: now(), deletedCount: hit.length };
+    // itemHashes: 지운 장기 기억 원문의 해시(원문 자체는 남기지 않음). 그 원문을 그대로 인용한 답변을 가리는 데 쓴다.
+    const itemHashes = hit.map((i) => textHash(i.text));
+    const tomb = { id: newId('f'), query: q, terms, phrases, itemHashes, createdAt: now(), deletedCount: hit.length };
     tombs.push(tomb);
     const hitIds = new Set(hit.map((i) => i.id));
     items = items.filter((i) => !hitIds.has(i.id));
+    logDeletion({ type: 'forget', itemIds: [...hitIds], tomb });
     writeJsonState('long');
     writeJsonState('tomb');
+    scrubCopies();
+    quoteState = null;
     rebuildIndex();
     return { tombstone: { ...tomb }, deleted: hit.map((i) => ({ ...i })) };
   }
@@ -426,7 +618,9 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const before = tombs.length;
     tombs = tombs.filter((t) => t.id !== id);
     if (tombs.length === before) return false;
+    logDeletion({ type: 'unforget', tombId: id });
     writeJsonState('tomb');
+    quoteState = null;
     rebuildIndex();
     return true;
   }
@@ -571,6 +765,9 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     dirtyJson.add('tomb');
     flushQueue();
     problem = null;
+    // 삭제 이력도 새 위치에 빠짐없이 남긴다(새 위치에 원래 이력이 있었으면 복사가 건너뛰어졌을 수 있음).
+    const haveLog = new Set(jsonl.readLines(abs(DEL_LOG)).items.map((e) => e.id));
+    jsonl.appendLines(abs(DEL_LOG), delLog.filter((e) => !haveLog.has(e.id)));
     const memRecords = records;
     const memSummaries = summaries;
     load();

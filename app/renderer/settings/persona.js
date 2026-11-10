@@ -42,7 +42,12 @@
     }
   }
 
-  function closeNow() { leaving = true; window.close(); }
+  // 설정 창 안(iframe)에서는 바깥 틀에 "떠나도 됨"을 알려 원래 하려던 동작(다른 화면 열기·창 닫기)을 이어 가게 한다.
+  function closeNow() {
+    leaving = true;
+    if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'l2d-leave-ok' }, '*');
+    else window.close();
+  }
 
   ta.addEventListener('input', refresh);
   applyBtn.addEventListener('click', apply);

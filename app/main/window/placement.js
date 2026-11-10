@@ -1,6 +1,6 @@
 'use strict';
 // 캐릭터 위치 상태 기계(메인 담당). 움직임 그림은 렌더러가 char.pose를 보고 그린다.
-// 자세: stand | walk | sit | lean (+ 짧은 transition)
+// 자세: stand | walk | sit(창 위) | sitFloor(바닥·작업 표시줄 위) | lean (+ 짧은 transition)
 // host: { getBounds, setPosition(x,y), setOpacity(v), getDisplays(), anchors(), isHidden(), isDragging() }
 const geo = require('./geometry');
 
@@ -97,6 +97,32 @@ class Placement {
     });
   }
 
+  // 바닥(작업 영역 아래 가장자리 = 작업 표시줄 위)에 앉기. 아래에 창이 없을 때 "앉아 있어"가 쓴다.
+  // 다리는 렌더러가 앞으로 뻗은 바닥 앉기 자세(sitFloor)로 그리고, 그때의 발끝(floorFeet)이 바닥선에 닿게 창을 내린다.
+  sitFloor() {
+    return this._run('sitFloor', async (tk) => {
+      const a = this.host.anchors();
+      const d = this._currentDisplay();
+      if (!d) return fail('앉을 화면을 찾지 못했어요');
+      const x = this._clampWinX(d, this.host.getBounds().x);
+      const y = geo.groundWindowY(d.workArea, floorFeetOf(a).y);
+      const from = this.state.pose === 'walk' || this.state.pose === 'transition' ? 'stand' : this.state.pose;
+      if (!(await this._hop(tk, y, from, 'sitFloor', x))) return cancelled();
+      this._setPose('sitFloor', { surface: 'floor' });
+      return ok('바닥에 앉았어요');
+    });
+  }
+
+  // 앉아 있던 자리에서 일어나 바닥에 선다(바닥 앉기·창 위 앉기 모두)
+  standUp() {
+    return this._run('standUp', async (tk) => {
+      if (this.state.pose === 'sit') { if (!(await this._dropToGround(tk))) return cancelled(); return ok('일어났어요'); }
+      const d = this._currentDisplay();
+      if (!(await this._ensureGrounded(tk, d))) return cancelled();
+      return ok('일어났어요');
+    });
+  }
+
   // 창 옆면에 기대기. side: 'left'(창 왼쪽에 섬) | 'right' | 생략(가까운 쪽)
   leanOn(hwnd, side) {
     return this._run('leanOn', async (tk) => {
@@ -139,7 +165,13 @@ class Placement {
   startRoam() { this.settings.set('window.roam', true); return ok('돌아다닐게요'); }
   stopRoam() { this.settings.set('window.roam', false); this.stop(); return ok('그만 돌아다닐게요'); }
   hide() { this.settings.set('window.hidden', true); return ok('숨었어요'); }
-  show() { this.settings.set('window.hidden', false); return ok('다시 나왔어요'); }
+  // 사용자 숨김만 푼다. 전체화면 등 다른 이유로 계속 숨어 있으면 그 이유를 함께 돌려준다(명령 답변이 솔직하도록)
+  show() {
+    this.settings.set('window.hidden', false);
+    const still = ((this.host.hideReasons && this.host.hideReasons()) || []).filter((r) => r !== 'user');
+    if (still.length) return { ok: true, message: '숨김 이유가 남아 있어요', stillHidden: still };
+    return ok('다시 나왔어요');
+  }
   setScale(s) {
     const v = Math.round(geo.clamp(Number(s) || 1, 0.3, 3) * 100) / 100;
     this.settings.set('window.scale', v);
@@ -147,10 +179,14 @@ class Placement {
   }
 
   // 현재 동작 멈추고 그 자리에 선다(앉기/기대기는 유지하지 않음)
+  // 단, 바닥에 앉아 가만히 있는 중이면 "거기 있어"(stopRoam)로 일으켜 세우지 않는다.
+  // 바닥 앉기에서 그냥 서면 발이 바닥 아래로 내려가므로 바닥까지 올라서며 일어난다.
   stop(reason = 'stop') {
     const was = this.state.pose;
+    if (was === 'sitFloor' && !this.state.busy && reason === 'stop') return;
     this._cancel(reason);
     this._detach();
+    if (was === 'sitFloor' && reason !== 'userDrag') { this.standUp(); return; }
     if (was !== 'stand') this._setPose('stand');
   }
 
@@ -172,6 +208,11 @@ class Placement {
         const d = geo.displayAt(displays, feet);
         const gy = geo.groundWindowY(d.workArea, this.host.anchors().feet.y);
         if (b.y > gy) this.host.setPosition(b.x, gy); // 작업 영역이 줄었으면 위로 올린다
+      } else if (this.state.pose === 'sitFloor' && !this.state.busy) {
+        // 바닥 앉기: 작업 표시줄 높이·배율이 바뀌면 바닥선에 다시 맞춘다
+        const d = geo.displayAt(displays, feet);
+        const fy = geo.groundWindowY(d.workArea, floorFeetOf(this.host.anchors()).y);
+        if (b.y !== fy) this.host.setPosition(b.x, fy);
       }
       return false;
     }
@@ -240,7 +281,8 @@ class Placement {
   _feet() {
     const b = this.host.getBounds();
     const a = this.host.anchors();
-    return { x: b.x + a.feet.x, y: b.y + a.feet.y - 2 };
+    const f = this.state.pose === 'sitFloor' ? floorFeetOf(a) : a.feet; // 바닥에 앉으면 선 발은 바닥 아래에 있다
+    return { x: b.x + f.x, y: b.y + f.y - 2 };
   }
 
   _currentDisplay() {
@@ -472,8 +514,15 @@ class Placement {
   }
 }
 
+// 바닥 앉기 자세의 발끝(창 DIP). 렌더러가 알려 주지 않았으면 엉덩이~발 사이 45% 지점으로 어림한다.
+function floorFeetOf(a) {
+  if (a.floorFeet && Number.isFinite(a.floorFeet.y)) return a.floorFeet;
+  const seat = a.seat || { x: a.feet.x, y: a.feet.y * 0.64 };
+  return { x: a.feet.x, y: Math.round(seat.y + (a.feet.y - seat.y) * 0.45) };
+}
+
 const ok = (message) => ({ ok: true, message });
 const fail = (message) => ({ ok: false, message });
 const cancelled = () => ({ ok: false, message: '다른 동작으로 바뀌었어요', cancelled: true });
 
-module.exports = { Placement };
+module.exports = { Placement, floorFeetOf };

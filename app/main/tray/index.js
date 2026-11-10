@@ -8,6 +8,7 @@ function buildTemplate(get, act) {
   const hidden = !!get('window.hidden');
   const onTop = !!get('window.alwaysOnTop');
   return [
+    { id: 'chat', label: '대화 창 열기', click: () => act('openChat') },
     { id: 'settings', label: '설정 열기', click: () => act('openSettings') },
     { type: 'separator' },
     { id: 'hidden', label: hidden ? '다시 나오기' : '숨기기', click: () => act('toggle', 'window.hidden') },
@@ -35,6 +36,7 @@ function init(ctx) {
     try {
       if (kind === 'toggle') settings.set(key, !settings.get(key));
       else if (kind === 'openSettings') bus.emitEvent('ui.openSettings', {});
+      else if (kind === 'openChat') bus.emitEvent('ui.openChat', {});
       else if (kind === 'sendToBack') { const w = winMod(); if (w) w.sendToBack(); }
       else if (kind === 'quit') app.quit();
     } catch (err) {
