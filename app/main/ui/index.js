@@ -94,6 +94,10 @@ function init(ctx) {
     const label = AREA_LABEL[area] || area || '프로그램';
     notify(`${label}에 문제가 생겼어요: ${ev.message || '알 수 없는 오류'}`, { key: `err:${area}:${ev.message}` });
   });
+  bus.on('persona.saveFailed', (ev) => {
+    notify(`성격을 저장하지 못했어요${ev && ev.message ? `(${ev.message})` : ''}. 지금 대화에는 적용되지만 다시 실행하면 이전 성격으로 돌아갈 수 있어요.`,
+      { important: true, key: 'persona:save' });
+  });
   bus.on('memory.locationProblem', (ev) => {
     notify(`기억을 저장할 수 없어요(${ev.dir}). 기록은 버리지 않고 보관 중이에요. 설정 > 기억에서 저장 위치를 바꿔 주세요.`,
       { important: true, key: `loc:${ev.dir}` });

@@ -470,8 +470,9 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const q = new Set();
     for (const x of queryTerms) for (const st of text.koreanStems(text.compact(x))) q.add(st);
     const groups = new Map();
-    const skip = (c) => !c || q.has(c) || GENERIC.has(c) || STOP_VALUE.has(c) || /\d/.test(c)
-      || (/^[a-z]+$/.test(c) ? c.length < 3 : c.length < 2);
+    // 값 자리에서는 한글 1글자 값("롤")도 받는다(낱말 어간 단위로만 비교하므로 다른 낱말 속 글자와는 안 맞음).
+    const skip = (c, minHangul) => !c || q.has(c) || GENERIC.has(c) || STOP_VALUE.has(c) || /\d/.test(c)
+      || (/^[a-z]+$/.test(c) ? c.length < 3 : c.length < minHangul);
     for (const i of hit) {
       let body = String(i.text);
       for (const m of body.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []) {
@@ -491,18 +492,18 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
         for (let j = words.length - 2; j >= 0; j--) if (isTopic(words[j])) { k = j; break; }
         if (k >= 0) region = words.slice(k + 1);
       }
-      const collect = (ws) => {
+      const collect = (ws, minHangul) => {
         let n = 0;
         for (const w of ws) {
           const st = [...text.koreanStems(w)];
           // 어간 하나라도 흔한 낱말·질의어면 그 낱말 전체를 뺀다("강아지"→"강아" 같은 잘못 뗀 어간 방지)
           if (st.some((c) => q.has(c) || GENERIC.has(c) || STOP_VALUE.has(c))) continue;
-          for (const c of st) if (!skip(c)) { groups.set(c, [tokHash(c)]); n++; }
+          for (const c of st) if (!skip(c, minHangul)) { groups.set(c, [tokHash(c)]); n++; }
         }
         return n;
       };
       // 값 자리가 없거나(화제 낱말 없음) 숫자 아닌 값을 하나도 못 찾으면 문장 전체 낱말을 본다.
-      if (!region || (!collect(region) && !region.some((w) => /\d/.test(w)))) collect(words);
+      if (!region || (!collect(region, 1) && !region.some((w) => /\d/.test(w)))) collect(words, 2);
     }
     return [...groups.values()];
   }
@@ -841,8 +842,11 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     }
     const pick = Array.isArray(ids) ? new Set(ids) : null;
     const q = pv.query;
-    const terms = pv.terms;
     const hit = items.filter((i) => pv.candidates.some((c) => c.id === i.id) && (!pick || pick.has(i.id)));
+    // H2: 후보 중 일부만 골랐으면 query 낱말(예: "게임")로 지난 대화를 가리지 않는다(남긴 후보 관련 대화까지
+    //   가려지므로). 고른 항목의 값·숫자 묶음·원문 해시로만 가린다. 전부 골랐거나 후보가 없으면 기존대로.
+    const subset = !!pick && hit.length < pv.candidates.length;
+    const terms = subset ? [] : pv.terms;
     // 지운 장기 기억의 구체적 값(날짜·번호 등)도 원문에서 가린다. 원문 전체는 남기지 않는다.
     const phrases = [];
     for (const i of hit) for (const p of text.numberPhrases(i.text)) if (!phrases.includes(p)) phrases.push(p);
@@ -850,8 +854,8 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const itemHashes = hit.map((i) => ({ ...textHash(i.text), k: text.keyTerms(i.text).map((x) => tokHash(text.compact(x))) }));
     const at = now();
     // valueGroups: 지운 장기 기억의 고유 값(예: 강아지 이름 "초코")을 담은 잊기 이전 기록도 가린다(N-01).
-    const valueGroups = deriveValueGroups(hit, terms);
-    const tomb = { id: newId('f'), query: q, terms, phrases, valueGroups, itemHashes, createdAt: at, deletedCount: hit.length };
+    const valueGroups = deriveValueGroups(hit, pv.terms);
+    const tomb = { id: newId('f'), query: q, ...(subset ? { partial: true } : {}), terms, phrases, valueGroups, itemHashes, createdAt: at, deletedCount: hit.length };
     tombs.push(tomb);
     const hitIds = new Set(hit.map((i) => i.id));
     items = items.filter((i) => !hitIds.has(i.id));

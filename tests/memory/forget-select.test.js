@@ -116,3 +116,42 @@ test('P-01: 버스·rpc 확인 흐름', (t) => {
   assert.equal(r.deleted.length, 1);
   assert.equal(api.listLongTerm().length, 0);
 });
+
+test('H2: 후보 일부만 골라 잊으면 남긴 후보 관련 대화는 가리지 않음(재시작 포함)', (t) => {
+  tempBase(t);
+  const mem = createMemory({ paths, bus: fakeBus() });
+  mem.start();
+  for (const x of ['좋아하는 게임은 롤이야', '스타크래프트 게임 자주 해', '마인크래프트 게임에서 집 지었어']) mem.remember(x);
+  for (const x of ['어제 롤 랭크 올렸어', '롤이랑 발로란트 중에 고민돼', '스타크래프트 테란 연습했어', '마인크래프트 서버 열었어', '게임 너무 재밌다']) {
+    mem.saveTurn({ role: 'user', text: x });
+  }
+  const pv = mem.previewForget('게임');
+  assert.equal(pv.candidates.length, 3);
+  assert.equal(pv.needConfirm, true);
+  const lol = pv.candidates.find((c) => c.text.includes('롤')).id;
+  const r = mem.forget('게임', { confirm: true, ids: [lol] });
+  assert.deepEqual(r.deleted.map((i) => i.text), ['좋아하는 게임은 롤이야']);
+  assert.deepEqual(r.tombstone.terms, [], '일부만 고르면 query 낱말로 가리지 않음');
+  assert.equal(r.tombstone.partial, true);
+  for (const m of [mem, (() => { const m2 = createMemory({ paths, bus: fakeBus() }); m2.start(); return m2; })()]) {
+    const s = JSON.stringify(m.getContext({ query: '게임 스타크래프트 마인크래프트 롤', maxChars: 100000, recent: 100 }));
+    assert.match(s, /스타크래프트 테란/);
+    assert.match(s, /마인크래프트 서버/);
+    assert.match(s, /게임 너무 재밌다/);
+    assert.match(s, /스타크래프트 게임 자주 해/, '남긴 장기 기억도 문맥에 남음');
+    assert.doesNotMatch(s, /롤 랭크|롤이랑|게임은 롤/);
+  }
+});
+
+test('H2: 후보 전부를 고르면 기존처럼 query 낱말로도 가림', (t) => {
+  tempBase(t);
+  const mem = createMemory({ paths, bus: fakeBus() });
+  mem.start();
+  for (const x of ['좋아하는 게임은 롤이야', '스타크래프트 게임 자주 해', '마인크래프트 게임에서 집 지었어']) mem.remember(x);
+  mem.saveTurn({ role: 'user', text: '게임 너무 재밌다' });
+  const ids = mem.previewForget('게임').candidates.map((c) => c.id);
+  const r = mem.forget('게임', { confirm: true, ids });
+  assert.equal(r.deleted.length, 3);
+  assert.deepEqual(r.tombstone.terms, ['게임']);
+  assert.doesNotMatch(JSON.stringify(mem.getContext({ query: '게임' })), /게임 너무/);
+});

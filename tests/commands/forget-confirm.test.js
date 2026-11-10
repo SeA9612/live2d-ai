@@ -60,3 +60,30 @@ test('직접 일치는 바로 잊는다', async () => {
   assert.match(r.message, /잊었어/);
   assert.equal(s.calls.length, 1);
 });
+
+test('Q-01: 확인 대기 중 다른 명령은 그대로 처리하고, 엉뚱한 답에는 한 번만 다시 묻는다', async () => {
+  const mk = () => setup((q, opt) => (opt && opt.confirm ? { deleted: [] } : { needConfirm: true, candidates: CANDS, deleted: [] }));
+  const s1 = mk();
+  await s1.say('주소 잊어줘');
+  const r1 = await s1.say('지금 몇 시야');
+  assert.match(r1.message, /시/);
+  assert.equal(s1.api.getPending(), null);
+  const s2 = mk();
+  await s2.say('주소 잊어줘');
+  const a = await s2.say('음 글쎄');
+  assert.match(a.message, /다른 이야기를 하면/);
+  const b = await s2.say('오늘 날씨 좋다');
+  assert.equal(b.handled, false, '두 번째엔 확인을 접고 대화로 넘긴다');
+  assert.equal(s2.api.getPending(), null);
+  assert.equal(s2.calls.length, 1, '아무것도 지우지 않음');
+});
+
+test('H3: 후보가 하나면 응/취소로만 묻고 "응"이면 그것을 잊는다', async () => {
+  const one = [CANDS[0]];
+  const s = setup((q, opt) => (opt && opt.confirm ? { deleted: one.filter((c) => opt.ids.includes(c.id)) } : { needConfirm: true, candidates: one, deleted: [] }));
+  const r = await s.say('주소 잊어줘');
+  assert.match(r.message, /"응" 또는 "취소"/);
+  const r2 = await s.say('응');
+  assert.deepEqual(s.calls[1].opt, { confirm: true, ids: ['a'] });
+  assert.match(r2.message, /잊었어/);
+});

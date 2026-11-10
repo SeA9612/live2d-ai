@@ -434,6 +434,10 @@ function init(ctx, deps = {}) {
       // 간접 일치이거나 후보가 많으면 기억 모듈이 지우지 않고 확인을 요청한다(P-01: 관계없는 기억 삭제 방지).
       if (r && r.needConfirm && Array.isArray(r.candidates) && r.candidates.length) {
         setPending('forgetConfirm', { query, candidates: r.candidates.slice(0, 9) });
+        if (r.candidates.length === 1) {
+          // H3: 후보가 하나면 "응/취소"로만 묻는다.
+          return { ...ok(`[동작:tilt] "${r.candidates[0].text}" 이걸 잊으면 될까? "응" 또는 "취소"라고 말해 줘.`), noSave: true };
+        }
         const list = r.candidates.slice(0, 9).map((it, i) => `${i + 1}) "${it.text}"`).join(' ');
         return { ...ok(`[동작:tilt] 이걸 잊으면 될까? ${list} — "전부", 번호(예: 1번), "취소" 중에 말해 줘.`), noSave: true };
       }
@@ -566,7 +570,12 @@ function init(ctx, deps = {}) {
         const nums = [...c.matchAll(/(\d)(?:번)?/g)].map((m) => Number(m[1])).filter((k) => k >= 1 && k <= candidates.length);
         if (nums.length && /^[\d번,와과이랑하고및그리고]+(?:만)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = [...new Set(nums)].map((k) => candidates[k - 1].id);
       }
-      if (!ids) { setPending('forgetConfirm', p.data); return { ...ok('[동작:tilt] "전부", 번호(예: 1번), "취소" 중에 말해 줘.'), noSave: true }; }
+      if (!ids) {
+        // Q-01: 다른 명령이면 확인을 접고 그 명령을 처리한다. 알아듣지 못한 답에는 한 번만 다시 묻고, 그다음엔 접는다.
+        if (parsed || p.data.reasked) return null;
+        setPending('forgetConfirm', { ...p.data, reasked: true });
+        return { ...ok('[동작:tilt] "전부", 번호(예: 1번), "취소" 중에 말해 줘. 다른 이야기를 하면 아무것도 지우지 않을게.'), noSave: true };
+      }
       let r;
       try { r = await mem.forget(query, { confirm: true, ids }); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
       return forgetReply(r, query);
