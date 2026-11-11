@@ -291,3 +291,97 @@ test('이미 바닥에 앉아 있으면 sitFloor는 그대로', async () => {
   assert.equal(r.already, true);
   assert.equal(s.events.length, n);
 });
+
+// ───── 재검증 03(창·자세·이동) F2·F3·F5·F6 ─────
+const posesOf = (events) => events.filter((e) => e.type === 'char.pose').map((e) => e.pose);
+
+test('F2: 기댄 창이 닫히면 이미 바닥 높이여도 char.pose stand를 내고 서기 자세로', async () => {
+  const win = { hwnd: 9, rect: { x: 2200, y: 300, width: 300, height: 1000 }, minimized: false };
+  const s = setup({ windows: { 9: win } });
+  const r = await s.p.leanOn(9, 'left');
+  assert.equal(r.ok, true, r.message);
+  assert.equal(s.p.getState().pose, 'lean');
+  s.events.length = 0;
+  s.bus.emitEvent('window.targetChanged', { hwnd: 9, rect: null, state: 'closed' });
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(posesOf(s.events).includes('stand'), `char.pose: ${posesOf(s.events)}`);
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679);
+  assert.ok(s.events.some((e) => e.type === 'window.placementLost' && /닫혔/.test(e.reason)));
+});
+
+test('F4: standUp — 기대기·바닥 앉기·창 위 앉기에서 모두 서기 자세 알림', async () => {
+  const win = { hwnd: 9, rect: { x: 2200, y: 300, width: 300, height: 1000 }, minimized: false };
+  const s = setup({ windows: { 9: win }, floorFeet: { x: 200, y: 545 } });
+  await s.p.leanOn(9, 'left');
+  s.events.length = 0;
+  assert.equal((await s.p.standUp()).ok, true);
+  assert.deepEqual(posesOf(s.events).slice(-1), ['stand']);
+  assert.equal(s.trackedSet.size, 0);
+  await s.p.sitFloor();
+  await s.p.standUp();
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679);
+  assert.equal((await s.p.standUp()).message, '이미 서 있어요');
+});
+
+test('F3: 앉으러 가는 중(깡충 전)에 창이 최소화되면 앉지 않고 바닥으로, 추적도 해제', async () => {
+  const win = { hwnd: 9, rect: { x: 1700, y: 700, width: 800, height: 500 }, minimized: false };
+  const s = setup({ windows: { 9: win } });
+  s.p.speed = 300; // 걷는 시간을 만들어 그 사이 최소화
+  const go = s.p.sitOn(9);
+  await new Promise((res) => setTimeout(res, 60));
+  assert.ok(s.trackedSet.has(9), '다가가는 동안 추적');
+  win.minimized = true; win.rect = null;
+  s.bus.emitEvent('window.targetChanged', { hwnd: 9, rect: null, state: 'minimized' });
+  const r = await go;
+  assert.equal(r.ok, false);
+  await new Promise((res) => setTimeout(res, 700));
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679);
+  assert.equal(s.trackedSet.has(9), false);
+});
+
+test('F3: 깡충 직후 도착 확인 — 창이 그새 최소화됐으면(이벤트 없이) 내려온다', async () => {
+  const win = { hwnd: 9, rect: { x: 1800, y: 700, width: 800, height: 500 }, minimized: false };
+  const s = setup({ windows: { 9: win } });
+  const origHop = s.p._hop.bind(s.p);
+  s.p._hop = async (tk, y, from, to, x) => { const r = await origHop(tk, y, from, to, x); if (to === 'sit') { win.minimized = true; win.rect = null; } return r; };
+  const r = await s.p.sitOn(9);
+  assert.equal(r.ok, false);
+  assert.equal(s.p.getState().pose, 'stand');
+  assert.equal(s.b.y, 1392 - 679);
+  assert.equal(s.trackedSet.has(9), false);
+});
+
+test('F5: 높이 떠 있는 창(y 80~473)에는 허공에 기대지 않는다', async () => {
+  const high = { hwnd: 5, rect: { x: 1500, y: 80, width: 700, height: 393 }, minimized: false };
+  const s = setup({ windows: { 5: high } });
+  const r = await s.p.leanOn(5);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /기댈 자리가 없어요/);
+  assert.equal(s.p.getState().pose, 'stand');
+});
+
+test('F6: 위 모서리로 간 뒤 발 아래가 비면 잠시 뒤 바닥으로, 아래 창 위 가장자리가 보이면 거기 걸터앉기', async () => {
+  const s = setup();
+  await s.p.moveTo({ corner: 'top-right' });
+  assert.equal(s.p.isMidAir(), true, '위 모서리 = 공중');
+  await new Promise((res) => setTimeout(res, 1500));
+  assert.equal(s.p.isMidAir(), false);
+  assert.equal(s.b.y, 1392 - 679);
+  assert.equal(s.p.getState().pose, 'stand');
+  // 발 아래 창이 있으면 그 창 위에 앉는다(가려진 창은 제외)
+  const ledge = { hwnd: 7, z: 1, rect: { x: 1900, y: 900, width: 600, height: 300 }, minimized: false };
+  const s2 = setup({ windows: { 7: ledge }, start: { x: 2000, y: 100 } });
+  s2.p._settleBelow();
+  await new Promise((res) => setTimeout(res, 700));
+  assert.equal(s2.p.getState().pose, 'sit');
+  assert.equal(s2.p.getState().target, 7);
+  const cover = { hwnd: 3, z: 0, maximized: true, rect: { x: 0, y: 0, width: 2560, height: 1392 }, minimized: false };
+  const s3 = setup({ windows: { 3: cover, 7: { ...ledge } }, start: { x: 2000, y: 100 } });
+  s3.p._settleBelow();
+  await new Promise((res) => setTimeout(res, 700));
+  assert.equal(s3.p.getState().pose, 'stand', '최대화 창에 가려진 창에는 내려앉지 않음');
+  assert.equal(s3.b.y, 1392 - 679);
+});

@@ -41,6 +41,8 @@ function usageScale(usage) {
  */
 function shouldAnalyze(s) {
   if (s.inflight) return { ok: false, reason: 'inflight' };
+  // 집중 모드: 배경 분석(LLM 전송)도 하지 않는다. 직접 질문(analyzeNow)만 예외.
+  if (s.focusMode) return { ok: false, reason: 'focus' };
   if (s.blocked) return { ok: false, reason: `blocked:${s.blocked}` };
   const row = rowFor(s.level);
   const u = usageScale(s.usage);

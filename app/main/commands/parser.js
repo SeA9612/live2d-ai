@@ -22,7 +22,7 @@ const SOFT_TOKENS = new Set(['좀', '조금', '조금만', '살짝', '잠깐', '
 const STOP_RE = /^(?:그만말해(?:줘|요)?|말그만해(?:줘|요)?|잠깐만(?:요)?)$/;
 
 // 남의 말 전하기·간접 인용·방법 질문 → 명령 아님(안전장치. 정규식이 이미 전체 일치를 요구하지만 기억 해석기는 부분 일치이므로 필요)
-const REPORTED_RE = /(달래|달라고|달라더라|하래|하라고|하라더라|라고\s*(?:했|하더|말했|그러|하네|하던)|래요?\s*[.?!]*$|냐고|자고\s*(?:했|하더))/;
+const REPORTED_RE = /(달래|달라고|달라더라|하래|하라고|하라더라|라고\s*(?:했|하더|말했|그러|하네|하던)|(?<!줄|실|볼|할|갈|올|있을|앉을|숨을)래요?\s*[.?!]*$|냐고|자고\s*(?:했|하더))/;
 const HOWTO_RE = /(하는|보는|맞추는|여는|쓰는|잠그는|끄는|켜는|만드는|설정하는)\s*(?:법|방법)|어떻게|방법\s*(?:알려|좀|이)|기능\s*(?:있|이\s*있|돼)/;
 
 const N_SINO = { 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
@@ -51,6 +51,28 @@ function llmTarget(word) {
   return null;
 }
 
+const POLITE_ASK_RE = /(?:줄래|줄래요|주실래|주실래요|줄수있어|줄수있어요|줄수있니|줄수있나요|주겠어|주겠니|주시겠어요|주시겠어|해줄래|해줄래요|해줄수있어)$/;
+
+// 이름 음성 인식 변형(재검증 02 §4): 첫 음절 ㅣ↔ㅢ, 첫 자음 ㅎ 탈락, 둘째 음절 ㅛ→ㅗ/ㅠ ("히요리" → 희요리·이요리·히오리·희유리…)
+function nameVariants(name) {
+  const ch = [...String(name || '')];
+  const dec = (c) => { const k = c ? c.charCodeAt(0) - 0xAC00 : -1; return k >= 0 && k <= 11171 ? [Math.floor(k / 588), Math.floor((k % 588) / 28), k % 28] : null; };
+  const enc = (i, v, f) => String.fromCharCode(0xAC00 + i * 588 + v * 28 + f);
+  const firsts = [ch[0]];
+  const d0 = dec(ch[0]);
+  if (d0) {
+    if (d0[1] === 20) firsts.push(enc(d0[0], 19, d0[2]));
+    if (d0[1] === 19) firsts.push(enc(d0[0], 20, d0[2]));
+    if (d0[0] === 18) for (const f of [...firsts]) { const d = dec(f); firsts.push(enc(11, d[1], d[2])); }
+  }
+  const seconds = [ch[1]];
+  const d1 = dec(ch[1]);
+  if (d1 && d1[1] === 12) seconds.push(enc(d1[0], 8, d1[2]), enc(d1[0], 17, d1[2]));
+  const out = new Set();
+  for (const a of firsts) for (const b of seconds) out.add(`${a || ''}${b || ''}${ch.slice(2).join('')}`);
+  return [...out].filter(Boolean);
+}
+
 // ───── 정규화 ─────
 function normalize(text, { names = [] } = {}) {
   const raw = String(text == null ? '' : text).trim();
@@ -62,7 +84,7 @@ function normalize(text, { names = [] } = {}) {
   for (const n of names) {
     if (!n) continue;
     const b = String(n).toLowerCase();
-    for (const suf of ['', '야', '아', '씨', '님', '쨩', '짱', '이']) nameForms.add(b + suf);
+    for (const v of nameVariants(b)) for (const suf of ['', '야', '아', '씨', '님', '쨩', '짱', '이', '의']) nameForms.add(v + suf);
   }
   // 맨 앞 부름말 제거(여러 개 가능)
   while (tokens.length > 1 && (LEAD_FILLERS.has(tokens[0]) || nameForms.has(tokens[0]))) tokens.shift();
@@ -71,9 +93,11 @@ function normalize(text, { names = [] } = {}) {
   // 흔한 오타·음성 인식 표기: '잇어'→'있어'("앉아잇어")
   tokens = tokens.map((t) => t.replace(/잇(어요|어|을래|을게|는)/g, '있$1'));
   const compactAll = tokens.join('');
+  // "숨어 줄래?", "이 창에 기대 줄래?"처럼 요청 어미로 끝나는 물음은 질문이 아니라 부탁이다(재검증 02 §6)
+  const politeAsk = question && POLITE_ASK_RE.test(compactAll);
   const softened = tokens.filter((t) => !SOFT_TOKENS.has(t));
   const core = (softened.length ? softened : tokens).join('').replace(/^좀(?=.)/, '');
-  return { raw, question, tokens, compactAll, core };
+  return { raw, question: question && !politeAsk, tokens, compactAll, core };
 }
 
 // ───── 규칙 표 ─────
@@ -102,9 +126,9 @@ rule('window.moveTo', new RegExp(`^(?:${DISPLAY_NUM}(?:번|번째)?${SCREEN_WORD
   (m) => ({ corner: 'center', display: displayNumber(m[1]) }));
 
 // 3) 모니터 이동
-rule('window.goToDisplay', new RegExp(`^(?:${DISPLAY_NUM}(?:번|번째)?${SCREEN_WORD}|${SCREEN_WORD}${DISPLAY_NUM}(?:번)?)(?:으로|로|에)(?:가|가봐|가있어|이동${HAE}|이동|옮겨가|옮겨|넘어가|건너가|와)${AUX}$`),
+rule('window.goToDisplay', new RegExp(`^(?:${DISPLAY_NUM}(?:번|번째)?${SCREEN_WORD}|${SCREEN_WORD}${DISPLAY_NUM}(?:번)?)(?:으로|로|에)?(?:다시)?(?:가|가봐|가볼래|가있어|이동${HAE}|이동|옮겨가|옮겨|넘어가|건너가|와|와봐|돌아와|돌아가|와볼래)${AUX}$`),
   (m) => ({ display: displayNumber(m[1] || m[2]) }));
-rule('window.goToDisplay', new RegExp(`^(다른|옆|반대편|메인|주|기본)${SCREEN_WORD}(?:으로|로|에)(?:가|가봐|가있어|이동${HAE}|이동|옮겨가|옮겨|넘어가|건너가)${AUX}$`),
+rule('window.goToDisplay', new RegExp(`^(다른|옆|반대편|반대쪽|저쪽|저|다른쪽|메인|주|기본)${SCREEN_WORD}(?:으로|로|에)(?:다시)?(?:가|가봐|가볼래|가있어|이동${HAE}|이동|옮겨가|옮겨|넘어가|건너가|와|와봐|돌아와|돌아가|와볼래)${AUX}$`),
   (m) => ({ display: ['메인', '주', '기본'].includes(m[1]) ? 'primary' : 'other' }));
 
 // 4) 자동 이동 중지/재개
@@ -129,6 +153,9 @@ rule('window.show', new RegExp(`^(?:나와|나와봐|나와줘|나타나|나타�
 });
 
 // 8) 앉기
+// 8-0) 일어서기("일어나", "일어나줘/죠", "일어서", "그만 앉아") — 재검증 F4
+rule('window.standUp', new RegExp(`^(?:이제|그만)?(?:일어나|일어나봐|일어날래|일어서|일어서봐|일어서있어|일어나서있어|그만앉아|그만앉아있어|앉지마|앉아있지마|일어나야지)${AUX}$`), null, { guard: (n) => !n.question });
+
 // 8-1) 바닥으로 내려오기·바닥에 앉기("바닥으로 내려와", "내려와", "거기 바닥에 앉아 있어") — 창 위 앉기보다 먼저
 rule('window.sitFloor', new RegExp(`^(?:거기|여기|저기)?(?:바닥|땅|아래|밑)?(?:에|으로|로)?(?:내려와|내려와봐|내려올래|내려가|내려가있어|내려앉아|내려와서앉아|내려와서앉아있어|내려가서앉아|내려가서앉아있어)${AUX}$`), null, { guard: (n) => !n.question });
 rule('window.sitFloor', new RegExp(`^(?:거기|여기|저기)?(?:바닥|땅바닥|땅)(?:에|에서|에다)?(?:앉아|앉아있어|앉아있을래|앉아줘|앉아봐|앉을래|앉아서있어|앉아서쉬어|앉아서기다려|내려앉아)${AUX}$`), null, { guard: (n) => !n.question });
@@ -170,9 +197,10 @@ rule('screen.start', new RegExp(`^(?:화면공유|화면보기)(?:를)?(?:켜|�
 rule('screen.stop', new RegExp(`^(?:(?:화면|화면공유|화면보기)(?:을|를|은|는)?(?:그만봐|그만|그만${HAE}|보지마|보지말아|안봐도돼|꺼|끄|중지|중지${HAE}|끝|끝내|멈춰)|그만봐)${AUX}$`));
 
 // 14) 지금 몇 시
-rule('time.now', /^(?:지금|현재)?(?:시간이?|시각이?)?몇시(?:야|예요|에요|지|니|냐|인가|인가요|이야|쯤이야|쯤됐어|됐어|됐지|됐니|됐냐|됐어요)?$/);
+rule('time.now', /^(?:지금|현재)?(?:시간이?|시각이?)?몇시(?:야|예요|에요|지|죠|죠요|니|냐|인가|인가요|이야|이죠|쯤이야|쯤이죠|쯤됐어|됐어|됐지|됐죠|됐니|됐냐|됐어요)?$/);
 rule('time.now', new RegExp(`^(?:지금|현재)?(?:시간|시각|몇시인지)(?:좀)?(?:알려|말해)${AUX}$`));
-rule('time.date', /^(?:오늘|오늘이)?(?:몇월)?(?:며칠|몇일)(?:이야|이에요|이지|이니|인가요|이냐|이었지|인지알려줘)?$/);
+rule('time.date', /^(?:오늘|오늘이)?(?:몇월)?(?:며칠|몇일)(?:이야|이에요|이지|이죠|죠|이니|인가요|이냐|이었지|인지알려줘)?$/);
+rule('time.date', new RegExp(`^(?:오늘)?(?:날짜|요일)(?:좀)?(?:알려|말해)${AUX}$`));
 rule('time.date', /^(?:오늘|오늘이)?무슨요일(?:이야|이에요|이지|이니|인가요|이냐|인지알려줘)?$/);
 rule('time.date', new RegExp(`^오늘(?:날짜|요일)(?:알려|말해)?${AUX}$`));
 
@@ -200,6 +228,9 @@ rule('system.lock', new RegExp(`^(?:컴퓨터|피씨|pc|화면)?잠금(?:화면)
 // 17) LLM 열기 / 같이 해결하기
 rule('llm.open', new RegExp(`^${LLM_ALT}(?:를|을|좀|앱|창)?(?:열어|켜|실행${HAE}|실행|띄워|열기)${AUX}$`), (m) => llmTarget(m[1]));
 rule('llm.solve', new RegExp(`^${LLM_ALT}(?:에서|으로|로|한테|에게|랑|이랑)(?:같이)?(?:해결하자|해결해보자|해결할래|해결${HAE}|물어보자|물어볼래|물어봐|해보자|하자|풀자|풀어보자|이어서하자)${AUX}$`), (m) => llmTarget(m[1]));
+// "이거 클로드에서 해결하자", "GPT에 물어볼래", "클로드로 넘기자", "지피티한테 맡기자", "이 질문 클로드에 보내자"(재검증 04 F5).
+// 넘기기는 질문 정리·복사와 앱 열기까지만 한다(붙여넣기·전송은 사용자).
+rule('llm.solve', new RegExp(`^(?:이거|이건|이것|이것도|그거|그건|이질문|이문제|그질문|그문제|이부탁|질문|문제|이)?(?:은|는|을|를|도)?${LLM_ALT}(?:에서|으로|로|한테|에게|랑|이랑|에|에다)(?:같이|한번|다시)?(?:해결하자|해결해보자|해결할래|해결${HAE}|물어보자|물어볼래|물어봐|물어봐줘|여쭤보자|해보자|풀자|풀어보자|넘기자|넘길래|넘겨|넘겨줘|넘겨보자|보내자|보낼래|보내|보내줘|맡기자|맡길래|맡겨|맡겨줘|맡겨보자|가져가자|부탁하자)${AUX}$`), (m) => llmTarget(m[1]));
 
 // 18) 질문 정리해서 복사
 rule('llm.prepare', new RegExp(`^(?:질문|이질문|방금질문|지금질문|이거|이내용|내용|부탁|요청)(?:을|를|좀)?(?:정리해서|정리하고|정리해|요약해서)(?:클립보드에)?(?:복사|복사${HAE}|넣어)?${AUX}$`));
@@ -219,23 +250,82 @@ function cleanLabel(s) {
 // 음성 인식(Whisper)이 명령 끝 '줘'를 '죠·조·져·쥬'로 적는 일이 많다("기대죠", "가죠").
 // 원문으로 맞는 규칙이 없을 때만 끝 글자를 '줘'로 바꿔 한 번 더 본다. 바꾼 문장은 물음표가 있어도 요청으로 본다.
 // ("앉아 있죠?"는 '앉아있줘'가 되어 어떤 규칙에도 맞지 않으므로 질문은 그대로 질문)
-const JWO_RE = /(?:죠|조|져|쥬)(요)?$/;
+const JWO_RE = /(?:죠|조|져|쥬|저)(요)?$/;
 function jwoVariant(n) {
   if (!JWO_RE.test(n.core)) return null;
-  const fix = (s) => s.replace(JWO_RE, (_m, yo) => (yo ? '줘요' : '줘'));
+  const fix = (s) => s.replace(/주(?:죠|조|져|쥬|저)(요)?$/, (_m, yo) => (yo ? '줘요' : '줘')).replace(JWO_RE, (_m, yo) => (yo ? '줘요' : '줘'));
   return { ...n, core: fix(n.core), compactAll: fix(n.compactAll), question: false, jwo: true };
+}
+// "클로드에서 해결하죠"(청유) → "해결하자"
+function hajoVariant(n) {
+  if (!/하(?:죠|조)$/.test(n.core)) return null;
+  const fix = (s) => s.replace(/하(?:죠|조)$/, '하자');
+  return { ...n, core: fix(n.core), compactAll: fix(n.compactAll), question: false };
+}
+// 기억 해석기(기억 팀)에 넘기기 전 요청형 끝맺음 정리: "기억해 줄래?"·"잊어 줄 수 있어?"·"기억해죠"·"잊어 주죠" → "…줘"
+function politeToImperative(raw) {
+  return String(raw || '').trim()
+    .replace(/\s*(?:줄래요?|줄\s*수\s*있(?:어|어요|을까|을까요|니|나요|겠어|겠니)|주실래요|주시겠어요?|주겠니|주겠어)\s*[?？.!~]*$/, ' 줘')
+    .replace(/(?:\s*주)?\s*(?:죠|조|쥬)(요)?\s*[?？.!~]*$/, ' 줘');
+}
+
+// 음성 인식 오인식 고치기(재검증 02 §3-B, 모의 결과 +83건·새 오탐 0). 원문으로 해석이 안 될 때만 쓴다.
+const STT_FIXUPS = [
+  [/^(?:희요리|히오리|이요리|히유리|희유리)/, '히요리'],
+  [/^히요리의(?=\s)/, '히요리야'],
+  [/음\s+소거/g, '음소거'],
+  [/집중\s*모두/g, '집중 모드'],
+  [/(목소리|음성|소리|마이크|모드|공유|타이머)\s*(?:거쳐|거져|거죠|거줘|거\s*줘|거주어|고쳐)(요)?\s*[.?!]*$/, '$1 꺼 줘$2'],
+  [/가\s*져\s*(?:오|와)\s*[.?!]*$/, '가 줘'],
+  [/(\S)\s*주어\s*[.?!]*$/, '$1 줘'],
+  [/가\s*저요\s*[.?!]*$/, '가 줘요'],
+  [/갖출래/, '가 줄래'],
+  [/(가리|돌아다니|움직이|내|잊)지\s*나\s*[.?!]*$/, '$1지 마'],
+  [/도\s*드\s*[.?!]*$/, '도 돼'],
+  [/(?:이자|이저)\s*죠\s*[.?!]*$/, '잊어 줘'],
+  [/타임업|타임은|타이마|타임머/g, '타이머'],
+  [/체[스즈]\s*(?:gpt|GPT|지피티)/g, '챗GPT'],
+  [/몇\s*이(야|예요|에요)/, '몇 시$1'],
+  [/창(?:의|을)\s*기대/, '창에 기대'],
+  [/모니카|모니타|모디터/g, '모니터'],
+  [/(컴퓨터|피씨|화면)(\s*좀)?\s*장가/, '$1$2 잠가'],
+  [/(소리|볼륨)\s*끼워/, '$1 키워'],
+];
+function sttFixup(text) {
+  let t = String(text == null ? '' : text);
+  for (const [re, rep] of STT_FIXUPS) t = t.replace(re, rep);
+  return t;
 }
 
 // 텍스트 전체 해석. opts: { names, memoryParser }
+// 순서: 원문 → 끝 '죠'류를 '줘'로 → 음성 인식 오인식 고친 문장(→ 다시 '죠'류)
 function parse(text, opts = {}) {
+  const r = parseOnce(text, opts);
+  if (r) return r;
+  const fixed = sttFixup(text);
+  if (fixed === String(text == null ? '' : text)) return null;
+  const r2 = parseOnce(fixed, opts);
+  if (r2) r2.fixed = fixed;
+  return r2;
+}
+
+function parseOnce(text, opts) {
   const n0 = normalize(text, opts);
   if (!n0.core) return null;
   const first = parseNorm(n0, opts);
   if (first) return first;
-  const v = jwoVariant(n0);
-  if (!v) return null;
-  const r = matchRules(v);
-  return r;
+  for (const v of [jwoVariant(n0), hajoVariant(n0)]) {
+    if (!v) continue;
+    const r = matchRules(v);
+    if (r) return r;
+  }
+  // 기억 해석기에 요청형으로 고친 문장을 한 번 더(4·12번)
+  const pol = politeToImperative(text);
+  if (pol !== String(text || '').trim()) {
+    const mr = memoryParse(normalize(pol, opts), opts, true);
+    if (mr) return mr;
+  }
+  return null;
 }
 
 function matchRules(n) {
@@ -260,8 +350,13 @@ function parseNorm(n, opts) {
   const hit = matchRules(n);
   if (hit) return hit;
 
+  return memoryParse(n, opts, false);
+}
+
+function memoryParse(n, opts, polite) {
   // 기억 요청: 기억 팀 해석기 사용(부분 일치이므로 전하기·방법 질문을 걸러낸다)
   const mp = opts.memoryParser || (memoryIntent && memoryIntent.parseMemoryIntent);
+  if (polite) n = { ...n, question: false };
   if (mp && !REPORTED_RE.test(n.raw) && !HOWTO_RE.test(n.raw)) {
     let mi = null;
     try { mi = mp(n.raw); } catch { mi = null; }
@@ -272,4 +367,4 @@ function parseNorm(n, opts) {
   return null;
 }
 
-module.exports = { parse, normalize, displayNumber, llmTarget, RULES, REPORTED_RE, HOWTO_RE };
+module.exports = { parse, normalize, displayNumber, llmTarget, RULES, REPORTED_RE, HOWTO_RE, sttFixup, nameVariants };

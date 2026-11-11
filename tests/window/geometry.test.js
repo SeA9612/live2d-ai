@@ -11,8 +11,26 @@ const FAR = { id: 3, primary: false, scaleFactor: 1, bounds: { x: 3000, y: 0, wi
 const DISPLAYS = [PRIMARY, LEFT];
 const SIZE = { width: 400, height: 700 };
 
-test('정렬: 왼쪽 화면이 0번', () => {
-  assert.deepEqual(geo.sortDisplays(DISPLAYS).map((d) => d.id), [2, 1]);
+test('정렬(재검증 F7): Windows 디스플레이 번호 순, 모르면 주 모니터 먼저 → 왼쪽부터', () => {
+  assert.deepEqual(geo.sortDisplays(DISPLAYS).map((d) => d.id), [1, 2]);
+  assert.deepEqual(geo.sortDisplays([FAR, LEFT, PRIMARY]).map((d) => d.id), [1, 2, 3]);
+  // \.\DISPLAYn 번호를 알면 그대로(주 모니터가 2번인 PC도 Windows 설정과 같게)
+  assert.deepEqual(geo.sortDisplays([{ ...PRIMARY, number: 2 }, { ...LEFT, number: 1 }]).map((d) => d.id), [2, 1]);
+  // 일부만 알면 쓰지 않음
+  assert.deepEqual(geo.sortDisplays([{ ...PRIMARY, number: 2 }, LEFT]).map((d) => d.id), [1, 2]);
+  assert.equal(geo.displayLabel(geo.sortDisplays(DISPLAYS), 0), '1번 모니터(주 모니터)');
+  assert.equal(geo.displayLabel(geo.sortDisplays(DISPLAYS), 1), '2번 모니터');
+});
+
+test('가림 판정(재검증 F1): 앞 창이 위 가장자리를 덮으면 보이지 않음', () => {
+  const max = { hwnd: 1, z: 0, rect: { x: 0, y: 0, width: 2560, height: 1392 } };
+  const hidden = { hwnd: 2, z: 1, rect: { x: 800, y: 420, width: 900, height: 900 } };
+  const small = { hwnd: 3, z: 0, rect: { x: 1150, y: 300, width: 100, height: 300 } };
+  assert.equal(geo.topEdgeVisible([max, hidden], hidden, 1170, 1230), false);
+  assert.equal(geo.topEdgeVisible([hidden], hidden, 1170, 1230), true);
+  assert.equal(geo.topEdgeVisible([small, hidden], hidden, 1170, 1230), false, '가운데가 가려짐');
+  assert.equal(geo.topEdgeVisible([small, hidden], hidden, 1300, 1360), true);
+  assert.equal(geo.occludedAt([max, hidden], max, { x: 5, y: 5 }), false, '맨 앞 창은 안 가려짐');
 });
 
 test('음수 좌표 화면에서 점 찾기', () => {

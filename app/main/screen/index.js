@@ -6,6 +6,7 @@
 const path = require('path');
 const { BrowserWindow, desktopCapturer, screen: eScreen, app } = require('electron');
 const { createScreenCore } = require('./core');
+const { orderDisplays } = require('./displays');
 
 const RENDERER = path.join(__dirname, '..', '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', '..', 'preload.js');
@@ -29,14 +30,15 @@ function init(ctx) {
   // ───── 모니터 목록 ─────
   function displays() {
     const primaryId = eScreen.getPrimaryDisplay().id;
-    return eScreen.getAllDisplays()
-      .map((d) => ({
-        id: d.id, label: d.label || '', bounds: d.bounds, scaleFactor: d.scaleFactor,
-        size: { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) },
-        primary: d.id === primaryId,
-      }))
-      .sort((a, b) => (a.bounds.x - b.bounds.x) || (a.bounds.y - b.bounds.y))
-      .map((d, i) => ({ ...d, index: i + 1, name: `${i + 1}번 모니터${d.primary ? ' (주 모니터)' : ''} — ${d.size.width}×${d.size.height}${d.scaleFactor !== 1 ? ` @${Math.round(d.scaleFactor * 100)}%` : ''}` }));
+    const raw = eScreen.getAllDisplays().map((d) => ({
+      id: d.id, label: d.label || '', bounds: d.bounds, scaleFactor: d.scaleFactor,
+      size: { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) },
+      primary: d.id === primaryId,
+    }));
+    let winOrder = null;
+    const w = ctx.modules.window;
+    try { if (w && w.getDisplays) winOrder = w.getDisplays(); } catch { winOrder = null; }
+    return orderDisplays(raw, winOrder);
   }
 
   // desktopCapturer 소스 ↔ Electron display 매칭. display_id가 비어 있으면 순서로 대응(드묾).
@@ -238,7 +240,7 @@ function init(ctx) {
     isActive: () => core.isActive(),
     status: () => core.status(),
     getContextText: () => core.getContextText(),
-    captureForQuestion: () => core.captureForQuestion(),
+    captureForQuestion: (a) => core.captureForQuestion(a || {}),
     analyzeNow: (a) => core.analyzeNow(a),
     getObservations: () => core.getObservations(),
     stats,

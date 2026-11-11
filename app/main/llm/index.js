@@ -64,7 +64,7 @@ function loginGuide(name, exe) {
 }
 
 /** 테스트에서도 쓰는 조립 함수 */
-function createLlm({ bus, settings, paths, spawnFn, runFn, env, electron, findClaude, findCodex, prewarm } = {}) {
+function createLlm({ bus, settings, paths, spawnFn, runFn, env, electron, findClaude, findCodex, prewarm, getMemory } = {}) {
   let devlog = null;
   try { devlog = createDevLog(paths && paths.baseDir ? path.join(paths.baseDir(), 'logs') : null); } catch { devlog = createDevLog(null); }
   const emit = (type, payload) => { if (bus && bus.emitEvent) bus.emitEvent(type, payload); };
@@ -120,6 +120,7 @@ function createLlm({ bus, settings, paths, spawnFn, runFn, env, electron, findCl
     clipboard: electron && electron.clipboard,
     shell: electron && electron.shell,
     runFn,
+    getMemory, // 잊은 기억을 걸러 주는 memory.getContext 로 최근 대화를 가져온다(F7)
   });
 
   function close() { for (const p of Object.values(providers)) p.close(); }
@@ -139,7 +140,7 @@ function init(ctx) {
   const { bus, settings, paths, ipc } = ctx;
   let electron = null;
   try { electron = require('electron'); } catch { /* 테스트 */ }
-  const llm = createLlm({ bus, settings, paths, electron });
+  const llm = createLlm({ bus, settings, paths, electron, getMemory: () => ctx.modules && ctx.modules.memory });
 
   if (ipc && ipc.handle) {
     ipc.handle('llm.status', () => llm.status());

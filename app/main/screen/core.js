@@ -15,6 +15,17 @@ const OBS_MAX = 8;               // 관찰 문장 최대 개수
 const OBS_TTL_MS = 15 * 60_000;  // 관찰 유효 시간
 const ANALYSIS_TIMEOUT_MS = 45_000;
 const FRESH_JPEG_WAIT_MS = 1500;
+const BEFORE_MAX_AGE_MS = 60_000; // 직접 질문의 '변화 직전' 화면은 60초 이내 변화일 때만
+// "지금 / 화면에 뭐 있어"류 → 지금 화면만. "방금 / 봤어 / 뭐였지 / 바뀌었어"류 → 변화 직전도 함께.
+const PAST_Q = /방금|아까|조금\s*전|전에|뭐였|봤어|봤니|봤지|봤냐|바뀌|변했|변한|사라|없어졌|지나갔|놓쳤/;
+const NOW_Q = /지금|현재|화면\s*(에|속)?\s*(뭐|무엇|뭔)|뭐\s*(있|떠|보여|나와)|보여\??$/;
+function questionScope(q) {
+  const t = String(q || '');
+  if (!t) return 'auto';
+  if (PAST_Q.test(t)) return 'past';
+  if (NOW_Q.test(t)) return 'now';
+  return 'auto';
+}
 const BLOCKING_KINDS = new Set(['rate_limited', 'logged_out', 'billing_risk', 'auth_mode_refused']);
 
 const OBSERVER_SYSTEM = [
@@ -88,7 +99,7 @@ function createScreenCore(deps) {
   let recentAnalyses = [];
   let changedSinceAnalysis = false;
   let pendingEvent = null; // 분석 못 한 마지막 변화(기준 간격 때 사용)
-  let lastBig = null;      // { ev, before } 가장 최근 큰 변화와 그 직전 프레임(링 버퍼가 지나도 5분간 보관, 메모리만)
+  let lastSig = null;      // { ev, before } 가장 최근 의미 있는 변화와 그 직전 프레임(60초간 유효, 메모리만)
   let lastScreenSpokeAt = 0;
   let blocked = null;
   const usageBy = {}; // 서비스별 사용률(0~1). 화면 분석에 쓰는 서비스 것만 본다.
@@ -141,7 +152,7 @@ function createScreenCore(deps) {
     events = [];
     observations = [];
     pendingEvent = null;
-    lastBig = null;
+    lastSig = null;
     changedSinceAnalysis = false;
     jpegWanted = false;
     detector.reset();
@@ -222,10 +233,10 @@ function createScreenCore(deps) {
       return;
     }
     stats.changes++;
-    if (ev.big) {
-      stats.bigChanges++;
+    if (ev.big) stats.bigChanges++;
+    if (ev.significant || ev.big) {
       const before = frameBefore(ev.startT);
-      if (before) lastBig = { ev, before };
+      if (before) lastSig = { ev, before };
     }
     if (ev.continuous) stats.continuous++;
     stats.eventsSinceAnalysis++;
@@ -240,6 +251,7 @@ function createScreenCore(deps) {
     return policy.shouldAnalyze({
       now: now(), trigger, magnitude: ev ? ev.magnitude : 0, level: level(),
       usage: currentUsage(), blocked, lastAnalysisAt, recentAnalyses,
+      focusMode: Boolean(settings.get('focusMode')),
       lastUserAt: conv && conv.lastUserAt ? conv.lastUserAt() : 0,
       changedSinceAnalysis, inflight: Boolean(inflight),
     });
@@ -366,21 +378,22 @@ function createScreenCore(deps) {
   }
 
   // ───── 직접 질문 ─────
-  // "지금 저거 봤어?", "방금 뭐였지?": 가장 최근 큰 변화 직전 프레임 + 지금 프레임(최대 2장)
-  async function captureForQuestion() {
+  // 반환 순서: [지금 화면(방금 캡처), 변화 직전 화면(있으면)]. label로 어느 쪽인지 LLM에 알린다.
+  // question이 "지금/화면에 뭐 있어"류면 지금 화면만, "방금/봤어"류면 변화 직전도(60초 이내 변화가 있을 때만).
+  async function captureForQuestion({ question = '' } = {}) {
     if (!session) return [];
     const ep = epoch;
     const fresh = await waitJpeg(now());
     if (ep !== epoch || !session) return []; // 캡처 후 확인
     const latest = fresh || latestJpeg();
     if (!latest) return [];
-    const changes = events.filter((e) => e.type === 'change');
-    const out = [];
-    let before = null;
-    if (lastBig && now() - lastBig.ev.t < 5 * 60_000) before = lastBig.before;
-    else if (changes.length) before = frameBefore(changes[changes.length - 1].startT);
-    if (before && before !== latest) out.push({ ...imageOf(before), label: `큰 변화 직전 (${fmtAgo(now() - before.t)})` });
-    out.push({ ...imageOf(latest), label: '지금 화면' });
+    const out = [{ ...imageOf(latest), label: '지금 화면 (방금 캡처)', role: 'now' }];
+    const scope = questionScope(question);
+    if (scope === 'now') return out;
+    if (lastSig && now() - lastSig.ev.t < BEFORE_MAX_AGE_MS && lastSig.before !== latest) {
+      const b = lastSig.before;
+      out.push({ ...imageOf(b), label: `변화 직전 화면 (${fmtAgo(now() - b.t)})`, role: 'before' });
+    }
     return out;
   }
 
@@ -388,7 +401,7 @@ function createScreenCore(deps) {
     if (!session) return { ok: false, reason: 'not_sharing' };
     if (blocked) return { ok: false, reason: blocked };
     const ep = epoch;
-    const images = await captureForQuestion();
+    const images = await captureForQuestion({ question });
     if (ep !== epoch || !session) return { ok: false, reason: 'stopped' };
     if (!images.length) return { ok: false, reason: 'no_frame' };
     const llm = mods().llm;
@@ -400,7 +413,9 @@ function createScreenCore(deps) {
     inflight = { controller, epoch: ep };
     const timer = setT(() => controller.abort('timeout'), ANALYSIS_TIMEOUT_MS);
     try {
-      const desc = images.length === 2 ? '첫 이미지는 가장 최근 큰 변화 직전, 두 번째는 지금 화면이다.' : '이미지는 지금 화면이다.';
+      const desc = images.length === 2
+        ? '첫 번째 이미지는 지금 화면(방금 캡처), 두 번째 이미지는 변화 직전의 과거 화면이다. "지금"에 대한 답은 반드시 첫 번째 이미지로 한다.'
+        : '이미지는 지금 화면(방금 캡처)이다.';
       if (ep !== epoch || !session) return { ok: false, reason: 'stopped' };
       stats.directQuestions++;
       const sentAt = now();
@@ -413,9 +428,9 @@ function createScreenCore(deps) {
       });
       if (ep !== epoch || !session) { stats.discardedAfterStop++; return { ok: false, reason: 'stopped' }; }
       const text = String((res && res.text) || '').trim();
-      stats.analyses.push({ t: sentAt, trigger: 'question', llmMs: now() - sentAt, changeToObsMs: null, frameAgeMs: sentAt - images[images.length - 1].capturedAt, coalesced: 0 });
+      stats.analyses.push({ t: sentAt, trigger: 'question', llmMs: now() - sentAt, changeToObsMs: null, frameAgeMs: sentAt - images[0].capturedAt, coalesced: 0 });
       lastAnalysisAt = sentAt;
-      if (text) addObservation({ text: text.replace(/\*\*/g, '').slice(0, 200), interest: 0, capturedAt: images[images.length - 1].capturedAt, trigger: 'question' });
+      if (text) addObservation({ text: text.replace(/\*\*/g, '').slice(0, 200), interest: 0, capturedAt: images[0].capturedAt, trigger: 'question' });
       return { ok: true, text, imageCount: images.length };
     } catch (err) {
       if (BLOCKING_KINDS.has(err && err.kind)) setBlocked(err.kind);
@@ -512,4 +527,4 @@ function createScreenCore(deps) {
   };
 }
 
-module.exports = { createScreenCore, parseObservation, fmtAgo, usageFrom };
+module.exports = { createScreenCore, parseObservation, fmtAgo, usageFrom, questionScope };

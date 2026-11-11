@@ -34,7 +34,7 @@ function init(ctx) {
     try {
       const r = mem.forget(ev.query, { confirm: ev.confirm === true, ids: ev.ids || null });
       // 확인이 필요하면 지우지 않고 후보만 알린다(P-01). 확인 후 { query, confirm:true, ids? }로 다시 보낸다.
-      bus.emitEvent('memory.notice', { kind: r.needConfirm ? 'confirmForget' : 'forgotten', ...r, turnId: ev.turnId });
+      bus.emitEvent('memory.notice', { kind: r.needClarify ? 'clarifyForget' : r.needConfirm ? 'confirmForget' : 'forgotten', ...r, turnId: ev.turnId });
     } catch (err) {
       bus.emitEvent('memory.notice', { kind: 'error', message: err.message, turnId: ev.turnId });
     }

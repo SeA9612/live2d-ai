@@ -155,3 +155,40 @@ test('H2: 후보 전부를 고르면 기존처럼 query 낱말로도 가림', (t
   assert.deepEqual(r.tombstone.terms, ['게임']);
   assert.doesNotMatch(JSON.stringify(mem.getContext({ query: '게임' })), /게임 너무/);
 });
+
+test('재검증: 확인·지시·한 글자 말만으로는 잊지 않음(needClarify, 잊은 항목 없음)', (t) => {
+  tempBase(t);
+  const bus = fakeBus();
+  const mem = createMemory({ paths, bus });
+  mem.start();
+  mem.remember('우리 집은 망원동이야');
+  mem.saveTurn({ role: 'user', text: '응 그래서 손가락이 아파' });
+  mem.saveTurn({ role: 'user', text: '그거 진짜 웃기다' });
+  for (const q of ['응', '네', '그래', '그거', '이거', '저거', '그것', '응 그거', '네 그래', '어', '좀']) {
+    const r = mem.forget(q);
+    assert.equal(r.needClarify, true, q);
+    assert.equal(r.tombstone, null, q);
+    assert.equal(r.deleted.length, 0, q);
+  }
+  assert.equal(mem.listForgotten().length, 0);
+  assert.equal(mem.listLongTerm().length, 1);
+  const s = JSON.stringify(mem.getContext({ recent: 100 }));
+  assert.match(s, /손가락이 아파/);
+  assert.match(s, /진짜 웃기다/);
+});
+
+for (const q of ['사는 곳', '사는 데', '사는곳', '집 주소', '거주지', '동네']) {
+  test(`재검증: "${q} 잊어줘" → 주소 항목이 (확인 후) 지워짐`, (t) => {
+    tempBase(t);
+    const mem = createMemory({ paths, bus: fakeBus() });
+    mem.start();
+    mem.remember('우리 집은 망원동이야');
+    mem.remember('집중할 때는 먼저 말 걸지 마');
+    mem.remember('사는 게 힘들 땐 음악 들어');
+    const pv = mem.previewForget(q);
+    assert.deepEqual(pv.candidates.map((c) => c.text), ['우리 집은 망원동이야'], q);
+    const r = mem.forget(q, { confirm: pv.needConfirm });
+    assert.deepEqual(r.deleted.map((i) => i.text), ['우리 집은 망원동이야']);
+    assert.equal(mem.listLongTerm().length, 2);
+  });
+}

@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const { parse, normalize, displayNumber } = require('./parser');
 const { createTimers } = require('./timers');
 const { formatDuration, durationToMs, DURATION_SRC } = require('./duration');
+const geo = require('../window/geometry');
 
 const EXEC_ORIGINS = new Set(['user_voice', 'user_chat']);
 const REQUEST_ORIGINS = new Set(['user_voice', 'user_chat', 'ui']); // command.request(버튼 등 구조화 요청)
@@ -15,6 +16,20 @@ const QUESTION_WINDOW_MS = 90_000;
 const LOCK_COMMAND = { file: 'rundll32.exe', args: ['user32.dll,LockWorkStation'] };
 
 const YES_RE = /^(?:응|어|엉|웅|그래|그래줘|네|예|넹|ㅇㅇ|좋아|맞아|해줘|잠가|잠가줘|잠궈|잠궈줘|부탁해|ok|오케이|그렇게해|그렇게해줘)$/;
+// 자연스러운 "응 + 동사" 대답(재검증 01 #1·#5·#6): 앞의 긍정어를 떼고 남은 말이 그 확인의 동사이면 "예"
+const YES_LEAD_RE = /^(?:응|어|엉|웅|그래|네|예|넹|ㅇㅇ|좋아|맞아|오케이|ok|그럼|당연하지|물론이지)+/;
+const FORGET_VERB_RE = /^(?:그거|그것|그걸|이거|이걸|그것도|그건)?(?:다|전부|모두)?(?:잊어|잊어버려|지워|삭제|삭제해|없애)?(?:줘|줘요|주세요|주라|버려|해|해줘|라|요)?$/;
+const LOCK_VERB_RE = /^(?:컴퓨터|화면|피씨)?(?:좀)?(?:잠가|잠궈|잠그자|잠가버려|잠궈버려|잠금해|해|해줘|부탁해)?(?:줘|줘요|주세요|주라|요)?$/;
+function yesWith(c, verbRe) {
+  const m = c.match(YES_LEAD_RE);
+  if (!m) return false;
+  return verbRe.test(c.slice(m[0].length));
+}
+// 명령 문장처럼 끝나는 짧은 말(실패한 명령 등)은 넘길 "질문"으로 쓰지 않는다(재검증 01 #15·#20)
+function commandish(t) {
+  const x = String(t || '').trim();
+  return x.length < 30 && /(?:줘|줘요|죠|조|줄래|주세요|해줘|잊어|기억해|지워|잠가|가자|하자|봐)\s*[.?!~]*$/.test(x);
+}
 const NO_RE = /^(?:아니|아니야|아냐|아뇨|아니요|ㄴㄴ|싫어|됐어|괜찮아|안해|하지마|취소|취소해|그만|그만해|아니됐어|안돼|잠그지마)$/;
 const CANCEL_RE = /^(?:취소|취소해|취소해줘|됐어|아니야|아냐|아니|괜찮아|그만|그만해|안해|안할래|됐어요|아니됐어|ㄴㄴ)$/;
 
@@ -60,12 +75,23 @@ function init(ctx, deps = {}) {
     recent.push({ role, text: String(text), ts: now() });
     while (recent.length > 24) recent.shift();
   }
-  function lastUserRequest() {
+  function lastUserRequest({ question = false } = {}) {
     for (let i = recent.length - 1; i >= 0; i--) {
       const r = recent[i];
       if (now() - r.ts > RECENT_TTL_MS) break;
-      if (r.role === 'user') return r.text;
+      if (r.role === 'user') {
+        if (question && commandish(r.text)) continue;
+        return r.text;
+      }
     }
+    return null;
+  }
+  // "그거/이거 잊어줘"의 대상: 방금 기억한 항목 → 바로 앞 사용자 말(2분 안) → 없으면 되묻기
+  let lastRemembered = null; // { text, ts }
+  function demonstrativeTarget() {
+    if (lastRemembered && now() - lastRemembered.ts <= RECENT_TTL_MS) return lastRemembered.text;
+    const r = recent[recent.length - 1];
+    if (r && r.role === 'user' && now() - r.ts <= 120_000 && !commandish(r.text)) return r.text;
     return null;
   }
   // 어려운 부탁 넘기기에 담을 최근 대화. 기억 모듈의 것을 우선 써서 "잊어줘"로 가린 내용이 새지 않게 한다.
@@ -172,12 +198,17 @@ function init(ctx, deps = {}) {
       let idx = null;
       if (args.display === 'primary') idx = Math.max(0, ds.findIndex((d) => d.primary));
       else if (args.display === 'other') {
-        if (ds.length > 2) { setPending('display', { action: 'goToDisplay' }); return ok(`[동작:tilt] 몇 번 모니터로 갈까? 1번부터 ${ds.length}번까지 있어.`); }
+        if (ds.length > 2) { setPending('display', { action: 'goToDisplay' }); return ok(`[동작:tilt] 몇 번 모니터로 갈까? 1번부터 ${ds.length}번까지 있어.${primaryNote(ds)}`); }
         const st0 = winMod().state ? winMod().state() : null;
         const curId = st0 && st0.displayId;
         idx = ds.findIndex((d) => d.id !== curId);
       } else idx = Number(args.display) - 1;
       if (!(idx >= 0 && idx < ds.length)) return bad(`${args.display}번 모니터는 없어. 지금은 ${ds.length}개야.`);
+      { // 이미 그 모니터에 있으면 그렇게 말한다(재검증 01 #19)
+        let st1 = null;
+        try { st1 = winMod().state ? winMod().state() : null; } catch { st1 = null; }
+        if (st1 && st1.displayId != null && ds[idx].id === st1.displayId) return ok(`[동작:nod] 나 지금 ${idx + 1}번 모니터에 있어.`);
+      }
       // 창 팀 placement.goToDisplay는 0부터 세는 번호를 받는다(displays[n])
       return relay(p.goToDisplay(idx), `[동작:nod] ${idx + 1}번 모니터로 갈게.`);
     },
@@ -268,6 +299,15 @@ function init(ctx, deps = {}) {
       return relay(p.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
     },
 
+    // "일어나", "일어나줘", "그만 앉아": 앉은 자리(창 위·바닥)에서 일어나 바닥에 선다(재검증 F4)
+    'window.standUp': async () => {
+      const p = placement();
+      if (!p || !p.standUp) return notReady('일어서기');
+      const cur = placeState();
+      if (cur && !cur.busy && cur.pose === 'stand') return ok('[동작:nod] 나 지금 서 있어.');
+      return relay(p.standUp(), '[동작:nod] 영차, 일어났어.');
+    },
+
     // "바닥으로 내려와", "내려와", "바닥에 앉아 있어": 창 위에 있었으면 내려와서 바닥(작업 표시줄 위)에 앉는다
     'window.sitFloor': async () => {
       const p = placement();
@@ -337,7 +377,7 @@ function init(ctx, deps = {}) {
         if (saved != null && ds.some((d) => d.id === saved)) displayId = saved;
         else {
           setPending('display', { action: 'screen' });
-          return ok(`[동작:tilt] 몇 번 모니터를 같이 볼까? 1번부터 ${ds.length}번까지 있어.`);
+          return ok(`[동작:tilt] 몇 번 모니터를 같이 볼까? 1번부터 ${ds.length}번까지 있어.${primaryNote(ds)}`);
         }
       } else if (ds && ds.length === 1) displayId = ds[0].id;
       const r = await s.start(displayId != null ? { displayId } : {});
@@ -403,7 +443,25 @@ function init(ctx, deps = {}) {
     'llm.solve': async (args) => {
       const h = mods().llm && mods().llm.handoff;
       if (!h || !h.open) return notReady(`${args.name || 'LLM'} 열기`);
-      const request = lastUserRequest();
+      const request = lastUserRequest({ question: true });
+      // LLM 팀 handoff.run(10-LLM연결 §4.8 F6): 앱을 먼저 열고 바로 알린 뒤, 질문 정리·복사가 끝나면 최종 문구.
+      // 붙여넣기·전송은 하지 않는다(사용자가 직접).
+      if (request && h.run) {
+        let r;
+        try {
+          r = await h.run({
+            target: args.target, request, recentTurns: await recentTurns(),
+            onOpened: (info) => {
+              const m = info && (info.message || (typeof info === 'string' ? info : ''));
+              if (m) bus.emitEvent('app.notice', { area: 'commands', kind: 'handoff', message: m });
+            },
+          });
+        } catch (err) { return bad(`${args.name}로 넘기지 못했어. (${err.message})`); }
+        if (!r) return bad(`${args.name}로 넘기지 못했어.`);
+        const msg = String(r.message || '').trim() || (r.ok ? `${args.name} 열었어.` : `${args.name}를 열지 못했어.`);
+        if (r.ok === false) return bad(msg);
+        return ok(`${r.copied ? '[감정:joy]' : '[감정:worry]'} ${msg}`);
+      }
       let copied = false;
       let copyErr = null;
       if (request && h.prepare) {
@@ -423,8 +481,8 @@ function init(ctx, deps = {}) {
     'llm.prepare': async () => {
       const h = mods().llm && mods().llm.handoff;
       if (!h || !h.prepare) return notReady('질문 정리·복사');
-      const request = lastUserRequest();
-      if (!request) return bad('정리할 질문이 아직 없어. 먼저 하고 싶은 질문을 말해 줘.');
+      const request = lastUserRequest({ question: true });
+      if (!request) return ok('[동작:tilt] 어떤 질문을 정리할까? 물어볼 내용을 먼저 말해 줘.');
       const pr = await h.prepare({ request, recentTurns: await recentTurns(), target: settings.get('llm.handoffTarget') });
       if (pr && pr.ok === false) return bad(`복사하지 못했어. ${pr.message || ''}`.trim());
       return ok('[동작:nod] 질문이랑 맥락을 정리해서 클립보드에 복사했어. 원하는 곳에 붙여넣어 줘.');
@@ -441,6 +499,7 @@ function init(ctx, deps = {}) {
       let item;
       try { item = await mem.remember(content, { sourceTurnId: c && c.turnId != null ? c.turnId : null }); } catch (err) { return bad(`기억하지 못했어. (${err.message})`); }
       const text = (item && item.text) || content;
+      lastRemembered = { text, ts: now() };
       if (item && item.duplicate) return ok(`[동작:nod] 그건 이미 기억하고 있어: "${text}"`);
       const warn = item && item.saved === false ? ' 다만 지금은 파일에 저장하지 못해서 프로그램을 끄면 사라질 수 있어. 설정에서 저장 위치를 확인해 줘.' : '';
       return ok(`[감정:joy][동작:nod] 이렇게 기억했어: "${text}" 틀렸으면 고쳐 줘.${warn}`);
@@ -449,10 +508,17 @@ function init(ctx, deps = {}) {
     'memory.forget': async (args) => {
       const mem = mods().memory;
       if (!mem || !mem.forget) return notReady('기억 지우기');
-      const query = args.content || lastUserRequest();
+      // "그거/이거 잊어줘"·내용 없음: 오래된 아무 문장이 아니라 방금 기억한 것(또는 바로 앞 말)을 잊는다. 모르면 되묻는다(재검증 01 #2)
+      const raw = String(args.content || '').trim();
+      const demo = !raw || /^(?:그거|그것|그걸|그건|이거|이것|이걸|이건|저거|저것|방금거|방금것|아까거|아까그거)(?:도|은|는|을|를)?$/.test(raw.replace(/\s+/g, ''));
+      const query = demo ? demonstrativeTarget() : raw;
       if (!query) return bad('뭘 잊을지 같이 말해 줘. 예: "내 전화번호는 잊어줘"');
+      if (/^(?:응|어|네|예|그래|좋아|맞아)$/.test(query)) return bad('뭘 잊을지 같이 말해 줘. 예: "내 전화번호는 잊어줘"');
+      if (lastRemembered && query === lastRemembered.text) lastRemembered = null;
       let r;
       try { r = await mem.forget(query); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
+      // 기억 팀: "응"·"그거"처럼 대상이 없는 말이면 지우지 않고 needClarify → 무엇을 잊을지 묻는다(확인 대기 없음)
+      if (r && r.needClarify) return { ...ok('[동작:tilt] 무엇을 잊을까? 예: "내 주소 잊어줘"'), noSave: true };
       // 간접 일치이거나 후보가 많으면 기억 모듈이 지우지 않고 확인을 요청한다(P-01: 관계없는 기억 삭제 방지).
       if (r && r.needConfirm && Array.isArray(r.candidates) && r.candidates.length) {
         setPending('forgetConfirm', { query, candidates: r.candidates.slice(0, 9) });
@@ -548,10 +614,13 @@ function init(ctx, deps = {}) {
       const wa = d.workArea || d.bounds;
       if (r.width >= wa.width - 2 && r.height >= wa.height - 2) return false; // 화면을 꽉 채운 창
       const top = (d.bounds || wa).y;
-      return r.y - seatY >= top - b.height * 0.25; // 앉았을 때 머리가 너무 잘리지 않을 것(창 팀 _sitPos와 같은 기준)
+      if (r.y - seatY < top - b.height * 0.25) return false; // 앉았을 때 머리가 너무 잘리지 않을 것(창 팀 _sitPos와 같은 기준)
+      // 앉을 자리(발 아래 위 가장자리)가 앞 창(최대화 창 등)에 가려져 있으면 보이지 않는 창이므로 후보가 아니다(재검증 F1)
+      return geo.topEdgeVisible(wins, x, fx - 30, fx + 30);
     };
     const near = sorted.find((x) => Math.abs(x.rect.y - fy) <= NEAR_DIP && sittable(x)) || null;
-    const behind = sorted.find((x) => x.rect.y < fy - NEAR_DIP && x.rect.y + x.rect.height >= fy - NEAR_DIP && sittable(x)) || null;
+    // 캐릭터 몸 앞에 있는 창(창 아래 끝이 발보다 위여도, 몸과 세로로 겹치면 — 재검증 F8)
+    const behind = sorted.find((x) => x.rect.y < fy - NEAR_DIP && x.rect.y + x.rect.height > b.y && sittable(x)) || null;
     return { near, behind };
   }
 
@@ -616,9 +685,33 @@ function init(ctx, deps = {}) {
     return null;
   }
 
+  // 번호는 창 팀 getDisplays() 순서(Windows 디스플레이 번호). 주 모니터가 몇 번인지 함께 말한다
+  function primaryNote(ds) {
+    const i = (ds || []).findIndex((d) => d.primary);
+    return i >= 0 ? ` 주 모니터는 ${i + 1}번이야.` : '';
+  }
+
   function placeState() {
     const p = placement();
     try { return p && p.getState ? p.getState() : null; } catch { return null; }
+  }
+
+  // 음성으로 "기억해"만 들리면(물음표를 Whisper가 자주 뗀다) 저장 요청으로 보지 않는다. 줘·둬·놔가 있을 때만(재검증 02 §5)
+  function rememberNotRequested(parsed, origin) {
+    if (parsed.intent !== 'memory.remember') return false;
+    if (parsed.norm && parsed.norm.question) return true;
+    if (origin !== 'user_voice') return false;
+    return !/(?:줘|죠|조|둬|놔|주세요|줄래|둘래|놓을래|두자|해두자|해놔|해둬|줄수있어|줄수있니|줄수있을까|주실래|주겠어)(?:요)?$/.test(parsed.norm.compactAll);
+  }
+
+  function rawCompact(text) {
+    return String(text || '').toLowerCase().replace(/[\s.,!?~…"'？]+/g, '').replace(/잇(어요|어|을래|을게|는)/g, '있$1');
+  }
+  // 되묻기(모니터 고르기) 답 보강(재검증 02 §3-B F): 하면·가면·안연→화면, 족→쪽, 그럼→크롬, 끝 죠→줘
+  function fixFollow(c) {
+    return String(c || '').replace(/(번|쪽|메인|오른쪽|왼쪽)(?:하면|가면|아년|안연|아면|안녕|아님)$/, '$1화면')
+      .replace(/(?:매일|메일)(?:화면|안녕)$/, '메인화면')
+      .replace(/족$/, '쪽').replace(/^그럼(?=있는|켜진|켜져있는)/, '크롬').replace(/(죠|조|져)$/, '줘');
   }
 
   // 'user' 말고 남은 숨김 이유(전체화면 등). 창 팀 getHideReasons → state().hideReasons 순
@@ -662,9 +755,19 @@ function init(ctx, deps = {}) {
     return ok(`[동작:nod] "${shortTitle(w.title)}" 창에 기댈게.`);
   }
 
+  // 창 제목 찾기: 일부 일치 + 앱 별칭(클로드↔Claude, 지피티/GPT↔ChatGPT, 크롬↔Chrome, 탐색기↔파일 탐색기 — 재검증 01 #8)
+  function titleHits(title, wins) {
+    const q = compact(title).replace(/(?:창|창문|앱)$/, '');
+    if (!q) return [];
+    const direct = wins.filter((w) => compact(w.title).includes(q));
+    if (direct.length) return direct; // 제목 일부가 그대로 맞으면 그것("메모장 B")
+    const alias = APP_ALIASES.find(([re]) => re.test(q));
+    if (!alias) return [];
+    return wins.filter((w) => { const t = compact(w.title); return alias[1].some((k) => t.includes(k)); });
+  }
+
   function leanByTitle(title, wins) {
-    const q = compact(title);
-    const hits = wins.filter((w) => compact(w.title).includes(q));
+    const hits = titleHits(title, wins);
     if (hits.length === 1) return leanOn(hits[0]);
     if (!hits.length) return bad(`"${title}" 제목의 창을 못 찾았어.`);
     setPending('leanTitle', {});
@@ -684,8 +787,16 @@ function init(ctx, deps = {}) {
       const { query, candidates } = p.data;
       if (NO_RE.test(c) || CANCEL_RE.test(c)) return { ...ok('[동작:nod] 알았어, 아무것도 지우지 않을게.'), noSave: true };
       let ids = null;
-      if (YES_RE.test(c) || /^(?:전부|다|모두|전체)(?:다)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = candidates.map((it) => it.id);
-      else {
+      const demoYes = /^(?:그거|그것|그걸|이거|이걸|그건)/.test(c) && FORGET_VERB_RE.test(c);
+      if (YES_RE.test(c) || yesWith(c, FORGET_VERB_RE) || /^(?:전부|다|모두|전체)(?:다)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = candidates.map((it) => it.id);
+      else if (demoYes) {
+        // "그거 잊어줘": 후보가 하나면 그것, 여럿이면 어느 것인지 다시 묻는다
+        if (candidates.length === 1) ids = [candidates[0].id];
+        else {
+          setPending('forgetConfirm', { ...p.data, reasked: true });
+          return { ...ok('[동작:tilt] 어느 거야? 번호(예: 1번)나 "전부", "취소"로 말해 줘.'), noSave: true };
+        }
+      } else {
         const nums = [...c.matchAll(/(\d)(?:번)?/g)].map((m) => Number(m[1])).filter((k) => k >= 1 && k <= candidates.length);
         if (nums.length && /^[\d번,와과이랑하고및그리고]+(?:만)?(?:잊어|잊어줘|지워|지워줘|해|해줘|요)?$/.test(c)) ids = [...new Set(nums)].map((k) => candidates[k - 1].id);
       }
@@ -703,8 +814,8 @@ function init(ctx, deps = {}) {
       const pl = placement();
       if (!pl) return notReady('앉기');
       if (CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 그대로 있을게.');
-      if (c.length <= 24) {
-        if (/바닥/.test(c)) return relay(pl.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
+      if (c.length <= 30) {
+        if (/바닥|밑|아래|내려/.test(c)) return relay(pl.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
         if (/창|위|올라/.test(c)) return sitOnOrFloor(pl, { hwnd: p.data.hwnd, title: p.data.title });
         if (/여기|거기|그냥/.test(c)) return relay(pl.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
       }
@@ -714,15 +825,19 @@ function init(ctx, deps = {}) {
       return ok('[동작:tilt] "바닥" 아니면 "창 위" 중에 말해 줘. 다른 이야기를 하면 그대로 있을게.');
     }
     if (p.kind === 'lockConfirm') {
-      if (YES_RE.test(c) || (parsed && parsed.intent === 'system.lock')) return EXEC['system.lock']();
-      if (NO_RE.test(c)) return ok('[동작:nod] 알았어, 안 잠글게.');
-      return null;
+      if (YES_RE.test(c) || yesWith(c, LOCK_VERB_RE) || (parsed && parsed.intent === 'system.lock')) return EXEC['system.lock']();
+      if (NO_RE.test(c) || CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 안 잠글게.');
+      // 다른 명령이면 접는다. 알아듣지 못한 답에는 한 번만 다시 묻는다
+      if (parsed || p.data.reasked) return null;
+      setPending('lockConfirm', { ...p.data, reasked: true });
+      return ok('[동작:tilt] 컴퓨터를 잠글까? "응" 아니면 "아니"로 말해 줘.');
     }
     if (parsed) return null; // 다른 명령이 오면 되묻기는 접고 그 명령을 처리
     if (CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 안 할게.');
     if (p.kind === 'display') {
       const ds = displays() || [];
-      const a = resolveDisplayAnswer(c, ds);
+      // 되묻기 답은 음성 인식 오인식을 더 고쳐 본다(필러 제거 전 원문: "그럼 있는 족" → 크롬 있는 쪽)
+      const a = resolveDisplayAnswer(fixFollow(rawCompact(text)), ds) || resolveDisplayAnswer(fixFollow(c), ds);
       const go = (num) => (p.data.action === 'screen' ? EXEC['screen.start']({ display: num }) : EXEC['window.goToDisplay']({ display: num }));
       if (a && a.num) return go(a.num);
       if (a && a.choices && !p.data.reasked) {
@@ -746,6 +861,8 @@ function init(ctx, deps = {}) {
       if (!wins) return notReady('창 찾기');
       const title = n.raw.replace(/\s*(?:창|창문)?(?:이야|요|에|에다|에 기대줘|말이야)?[.!?]*$/, '').trim();
       if (!title) return null;
+      // 제목(별칭 포함)이 맞는 창이 없고 문장처럼 보이면 되묻기를 접고 일반 대화로(재검증 01 #7)
+      if (!titleHits(title, wins).length && (c.length > 14 || n.question || /(?:줘|래|요|어|자|까|니|지|야)$/.test(c))) return null;
       return leanByTitle(title, wins);
     }
     if (p.kind === 'timerCancel') {
@@ -800,7 +917,7 @@ function init(ctx, deps = {}) {
       if (r) return done(r);
     }
 
-    if (!parsed || looksLikeAnswer(parsed)) {
+    if (!parsed || looksLikeAnswer(parsed) || rememberNotRequested(parsed, origin)) {
       pushRecent('user', n.raw);
       return { handled: false };
     }

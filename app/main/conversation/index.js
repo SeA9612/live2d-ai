@@ -6,7 +6,8 @@ const { parseReply, toSpeech, TAG_GUIDE, ACTION_GUIDE } = require('./reply');
 const LLM_TIMEOUT_MS = 60_000;
 // "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문.
 // 화면을 가리키는 표현일 때만 화면을 붙인다(G2: "그거 맛있겠다", "보이스피싱" 같은 문장은 제외).
-const SCREEN_QUESTION = /(화면|봤어|봤니|봤지|봤냐|봐\s*봐|보여\?|보여\s*줘|보이(니|지|냐|나|\?)|뭐였|방금\s*(뭐|그|저|이|거)|(저|이|그)거\s*(뭐|봐|봤|보여|보이|어때))/;
+// F4: "화면"이라는 말만으로는 붙이지 않고, 화면에 대해 묻거나 보라고 할 때만 붙인다.
+const SCREEN_QUESTION = /(화면\s*(에|속|의)?\s*(뭐|무엇|뭔|봐|보여|어때|좀|나온|있는|떠|바뀌)|봤어|봤니|봤지|봤냐|봐\s*봐|보여\?|보여\s*줘|보이(니|지|냐|나|\?)|뭐였|방금\s*(뭐|그|저|이|거)|(저|이|그)거\s*(뭐|봐|봤|보여|보이|어때))/;
 const DONE_HOLD_MS = 1_500;
 
 function init(ctx) {
@@ -280,7 +281,8 @@ function init(ctx) {
       let images;
       const screen = mods().screen;
       if (screen && screen.isActive && screen.isActive() && SCREEN_QUESTION.test(text)) {
-        try { images = await screen.captureForQuestion(); } catch { images = undefined; }
+        // 질문 종류에 따라 지금 화면만 또는 변화 직전 화면까지(화면 모듈이 판단)
+        try { images = await screen.captureForQuestion({ question: text }); } catch { images = undefined; }
         if (bus.isStale(turnId)) return;
       }
       const raw = await askLLM(turnId, { userText: text, images: images && images.length ? images : undefined });

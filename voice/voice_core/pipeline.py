@@ -207,10 +207,15 @@ class Pipeline:
         txt = r["text"]
         dur_s = speech_ms / 1000.0
         stop = T.match_stop(txt, dur_s, allow_short=(kind == "final"))
+        low_conf = r["avg_logprob"] < T.HOTWORD_HALLUCINATION_LOGPROB or (r["no_speech_prob"] > 0.6 and r["avg_logprob"] < -1.0)
+        if stop and low_conf:
+            stop = None          # 신뢰도 낮은 결과로는 정지하지 않는다(잡음 환청 "말해 잠깐만" 등)
         during = bool(info.get("during_tts"))
         filtered = None
         if not T.normalize(txt):
             filtered = "empty"
+        elif low_conf and T.is_hotword_only(txt):
+            filtered = "hotword_hallucination"
         elif r["no_speech_prob"] > 0.6 and r["avg_logprob"] < -1.0:
             filtered = "no_speech"
         elif T.is_hallucination(txt, r["avg_logprob"]):
@@ -240,7 +245,7 @@ class Pipeline:
                 "stop_keyword": stop[0] if stop else None,
                 "stop_score": stop[1] if stop else 0,
                 "echo_suspected": echo, "echo_score": round(echo_sc, 1),
-                "addressed": T.is_addressed(txt, [v for n in self.names for v in T.name_variants(n)]),
+                "addressed": T.is_addressed(txt, self.names),
             },
             "near_field": self.near.judge(info.get("level")) if kind == "final" else None,
         }

@@ -245,7 +245,12 @@ class CodexProvider {
       if (g.signal.aborted) throw g.signal.reason;
       files = this._writeTempImages(imgs);
       const input = [{ type: 'text', text: composeCodexText({ messages }) }];
-      for (const f of files) input.push({ type: 'localImage', path: f });
+      files.forEach((f, i) => {
+        // 화면 팀: 이미지 이름표를 이미지 바로 앞 글로 붙인다
+        const label = images[i] && images[i].label;
+        if (label) input.push({ type: 'text', text: `[이미지 ${i + 1}: ${String(label).slice(0, 80)}]` });
+        input.push({ type: 'localImage', path: f });
+      });
 
       const out = await new Promise((resolve, reject) => {
         let text = '';

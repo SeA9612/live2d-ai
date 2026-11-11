@@ -78,25 +78,89 @@ def match_stop(text: str, dur_sec: float | None = None, allow_short: bool = True
     return best
 
 
-def name_variants(name: str):
-    name = (name or "").strip()
+# Whisper가 이름을 잘못 적는 흔한 방식(자모 한 개 바뀜). 예: 히요리 → 희요리·이요리·히오리·희유리
+# 같은 규칙의 JS 구현: app/main/voice/names.js (명령 해석기의 이름 떼기에 사용)
+_VOWEL_CONF = {"ㅣ": "ㅢ", "ㅢ": "ㅣ", "ㅛ": "ㅗㅠ", "ㅗ": "ㅛ", "ㅠ": "ㅛㅜ", "ㅜ": "ㅠ",
+               "ㅔ": "ㅐ", "ㅐ": "ㅔ", "ㅖ": "ㅔ", "ㅒ": "ㅐ"}
+_CHO_CONF = {"ㅎ": "ㅇ", "ㄱ": "ㅋ", "ㅋ": "ㄱ", "ㄷ": "ㅌ", "ㅌ": "ㄷ", "ㅂ": "ㅍ", "ㅍ": "ㅂ",
+             "ㅈ": "ㅊ", "ㅊ": "ㅈ"}
+NAME_SUFFIXES = ["", "야", "아", "씨", "의", "이"]
+MAX_NAME_EDITS = 2
+
+
+def _syl_alts(ch, vowels_only=False):
+    """음절 하나의 (자모 1개 바꾼) 대체 음절 목록."""
+    code = ord(ch) - 0xAC00
+    if not 0 <= code < 11172:
+        return []
+    cho, jung, jong = code // 588, (code % 588) // 28, code % 28
+    out = []
+    for v in _VOWEL_CONF.get(_JUNG[jung], ""):
+        out.append(chr(0xAC00 + cho * 588 + _JUNG.index(v) * 28 + jong))
+    for c in ("" if vowels_only else _CHO_CONF.get(_CHO[cho], "")):
+        out.append(chr(0xAC00 + _CHO.index(c) * 588 + jung * 28 + jong))
+    return out
+
+
+def _drop_h(ch):
+    code = ord(ch) - 0xAC00
+    if 0 <= code < 11172 and code // 588 == _CHO.index("ㅎ"):
+        return chr(0xAC00 + _CHO.index("ㅇ") * 588 + code % 588)
+    return ch
+
+
+def name_forms(name: str):
+    """이름과 오인식 변형. 자모 1개(모음·첫 자음), 모음 2개, 또는 첫 ㅎ 탈락 + 모음 1개. 조사 없이 이름만.
+    (그 밖의 자음+모음 동시 변형은 다른 낱말과 겹치기 쉬워 제외)"""
+    name = normalize(name)
     if not name:
         return []
-    return [name, name + "야", name + "아", name + "씨"]
+    def edits(word, vowels_only):
+        return {word[:i] + alt + word[i + 1:] for i, ch in enumerate(word)
+                for alt in _syl_alts(ch, vowels_only)}
+
+    one = edits(name, False)                 # 자모 1개(모음 또는 첫 자음)
+    vow1 = edits(name, True)                 # 모음 1개
+    two = set()
+    if MAX_NAME_EDITS >= 2:
+        for w in vow1:
+            two |= edits(w, True)            # 모음 2개
+        if name[0] != _drop_h(name[0]):      # 첫 ㅎ 탈락 + 모음 1개 (히요리 → 이유리·이오리: Whisper가 자주 적음)
+            dropped = _drop_h(name[0]) + name[1:]
+            two |= edits(dropped, True)
+    forms = (one | two) - {name}
+    return [name] + sorted(forms)
 
 
-ADDRESS_THRESHOLD = 85
+def name_variants(name: str):
+    """이름 변형 × 부르는 말(야/아/씨/의/이). 명령 해석기 이름 떼기용 목록."""
+    return [f + s for f in name_forms(name) for s in NAME_SUFFIXES]
+
+
+ADDRESS_THRESHOLD = 90
 
 
 def is_addressed(text: str, names) -> bool:
+    """names: 캐릭터 이름(여러 개 가능). 변형은 여기서 만든다."""
     t = jn(text)
     for n in names or []:
-        nj = jn(n)
-        if not nj or len(t) < len(nj):
-            continue
-        if fuzz.partial_ratio(nj, t) >= ADDRESS_THRESHOLD:
-            return True
+        for form in name_forms(n):
+            nj = jn(form)
+            if not nj or len(t) < len(nj):
+                continue
+            if fuzz.partial_ratio(nj, t) >= ADDRESS_THRESHOLD:
+                return True
     return False
+
+
+# STT hotwords(정지 키워드)만으로 이루어진 말. 잡음에서 Whisper가 지어내는 경우가 있다.
+HOTWORD_TOKENS = {"그만", "말해", "잠깐만", "그만말해", "잠깐"}
+HOTWORD_HALLUCINATION_LOGPROB = -1.4
+
+
+def is_hotword_only(text: str) -> bool:
+    toks = [normalize(x) for x in re.split(r"\s+", text or "") if normalize(x)]
+    return bool(toks) and all(t in HOTWORD_TOKENS for t in toks)
 
 
 ECHO_THRESHOLD = 70

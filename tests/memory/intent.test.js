@@ -33,3 +33,15 @@ test('질문·일반 문장은 요청이 아님', () => {
     assert.equal(p(s).type, null, s);
   }
 });
+
+test('"~해 줄래?/줄 수 있어?/주죠" 꼴도 요청, "기억해?/기억나?"는 질문', () => {
+  assert.deepEqual(p('내 혈액형은 A형이야 기억해 줄래?'), { type: 'remember', content: '내 혈액형은 A형이야' });
+  assert.deepEqual(p('내 생일 3월 2일이야 기억해 줄 수 있어?'), { type: 'remember', content: '내 생일 3월 2일이야' });
+  assert.deepEqual(p('내 이름은 민수야 기억해 주죠'), { type: 'remember', content: '내 이름은 민수야' });
+  assert.deepEqual(p('내 이름은 민수야 기억해죠'), { type: 'remember', content: '내 이름은 민수야' });
+  assert.deepEqual(p('고양이 이름 잊어 줄래?'), { type: 'forget', content: '고양이 이름' });
+  assert.deepEqual(p('혈액형 잊어 줄 수 있어?'), { type: 'forget', content: '혈액형' });
+  assert.deepEqual(p('매운 거 잊어 주죠'), { type: 'forget', content: '매운 거' });
+  assert.deepEqual(p('매운 거 잊어죠'), { type: 'forget', content: '매운 거' });
+  for (const s of ['기억해?', '기억나?', '내 혈액형 기억해?', '그거 기억나?']) assert.equal(p(s).type, null, s);
+});

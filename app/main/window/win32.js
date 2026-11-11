@@ -18,12 +18,18 @@ function load() {
       cbSize: 'uint32', rcMonitor: RECT, rcWork: RECT, dwFlags: 'uint32',
     });
     const EnumProc = koffi.proto('bool __stdcall L2D_EnumWindowsProc(intptr hwnd, intptr lParam)');
+    const MONITORINFOEX = koffi.struct('L2D_MONITORINFOEXW', {
+      cbSize: 'uint32', rcMonitor: RECT, rcWork: RECT, dwFlags: 'uint32', szDevice: koffi.array('char16_t', 32, 'String'),
+    });
+    const MonProc = koffi.proto('bool __stdcall L2D_MonitorEnumProc(intptr hMon, intptr hdc, void *rc, intptr lParam)');
 
     const f = {
       GetForegroundWindow: user32.func('intptr __stdcall GetForegroundWindow()'),
       GetWindowRect: user32.func('bool __stdcall GetWindowRect(intptr hWnd, _Out_ L2D_RECT *r)'),
       MonitorFromWindow: user32.func('intptr __stdcall MonitorFromWindow(intptr hWnd, uint32 flags)'),
       GetMonitorInfoW: user32.func('bool __stdcall GetMonitorInfoW(intptr hMon, _Inout_ L2D_MONITORINFO *mi)'),
+      GetMonitorInfoExW: user32.func('bool __stdcall GetMonitorInfoW(intptr hMon, _Inout_ L2D_MONITORINFOEXW *mi)'),
+      EnumDisplayMonitors: user32.func('bool __stdcall EnumDisplayMonitors(intptr hdc, void *clip, L2D_MonitorEnumProc *cb, intptr lParam)'),
       GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr hWnd, void *buf, int max)'),
       GetWindowTextW: user32.func('int __stdcall GetWindowTextW(intptr hWnd, void *buf, int max)'),
       IsWindowVisible: user32.func('bool __stdcall IsWindowVisible(intptr hWnd)'),
@@ -110,6 +116,23 @@ function monitorOf(hwnd) {
   return { handle: hMon, monitor: toRect(mi.rcMonitor), work: toRect(mi.rcWork), primary: (mi.dwFlags & 1) === 1 };
 }
 
+// 모니터 목록과 Windows 장치 이름(\\.\DISPLAYn). Windows 설정의 디스플레이 번호와 맞추는 데 쓴다(물리 픽셀)
+function monitors() {
+  if (!available()) return [];
+  const out = [];
+  try {
+    const hs = [];
+    api.f.EnumDisplayMonitors(0, null, (h) => { hs.push(h); return true; }, 0);
+    for (const h of hs) {
+      const mi = { cbSize: 104, rcMonitor: { left: 0, top: 0, right: 0, bottom: 0 }, rcWork: { left: 0, top: 0, right: 0, bottom: 0 }, dwFlags: 0, szDevice: '' };
+      if (!api.f.GetMonitorInfoExW(h, mi)) continue;
+      const m = /DISPLAY(\d+)/i.exec(String(mi.szDevice || ''));
+      out.push({ handle: h, device: String(mi.szDevice || ''), number: m ? Number(m[1]) : null, monitor: toRect(mi.rcMonitor), work: toRect(mi.rcWork), primary: (mi.dwFlags & 1) === 1 });
+    }
+  } catch (err) { console.warn('[window/win32] 모니터 목록 실패', err.message); }
+  return out;
+}
+
 // 최상위 창을 위→아래(Z 순서)로 나열
 function enumWindows() {
   if (!available()) return [];
@@ -137,6 +160,6 @@ function hwndFromBuffer(buf) {
 
 module.exports = {
   load, available, className, windowText, windowRect, frameRect, isCloaked, processId,
-  isWindow, isVisible, isIconic, isZoomed, style, foreground, exStyle, owner, monitorOf, enumWindows,
+  isWindow, isVisible, isIconic, isZoomed, style, foreground, exStyle, owner, monitorOf, monitors, enumWindows,
   sendToBottom, isLeftButtonDown, hwndFromBuffer,
 };

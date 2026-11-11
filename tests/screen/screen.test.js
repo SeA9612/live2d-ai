@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const { createDetector } = require('../../app/main/screen/detector');
 const policy = require('../../app/main/screen/policy');
-const { createScreenCore, parseObservation, usageFrom } = require('../../app/main/screen/core');
+const { createScreenCore, parseObservation, usageFrom, questionScope } = require('../../app/main/screen/core');
 
 const W = 128; const H = 72;
 function frame(fill = 200, rect = null, val = 20) {
@@ -182,7 +182,7 @@ test('core: 캡처 대기 중에 중지되면 LLM을 호출하지 않는다(epoc
   assert.equal(calls.length, 0);
 });
 
-test('core: 직접 질문은 큰 변화 직전 + 지금 화면 2장', async () => {
+test('core: "방금/봤어" 질문은 지금 화면(첫째) + 변화 직전(둘째) 2장, 이름표 포함', async () => {
   const { core, calls } = makeCore({ level: 0 });
   const { token } = core.begin({ displayId: 1 });
   core.onJpeg(token, { t: Date.now() - 10, base64: Buffer.from('before').toString('base64') });
@@ -191,13 +191,15 @@ test('core: 직접 질문은 큰 변화 직전 + 지금 화면 2장', async () =
   await feed(core, token, [frame(), frame(), win, win, win, win]);
   // 반응량 0 + 대화 없음 → 배경 분석 없음
   assert.equal(calls.length, 0);
-  const p = core.analyzeNow({ question: '지금 저거 봤어?' });
+  const p = core.analyzeNow({ question: '방금 저거 봤어?' });
   await feed(core, token, [win, win]);
   const r = await p;
   assert.equal(r.ok, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].images.length, 2);
-  assert.equal(Buffer.from(calls[0].images[0].base64, 'base64').toString(), 'before');
+  assert.match(calls[0].images[0].label, /^지금 화면/);
+  assert.match(calls[0].images[1].label, /^변화 직전 화면/);
+  assert.equal(Buffer.from(calls[0].images[1].base64, 'base64').toString(), 'before');
 });
 
 test('core: 한도 오류 후 배경 분석 중지(재시도 없음)', async () => {
@@ -238,7 +240,7 @@ test('core: 화면 자발 반응은 gate와 반응량을 따른다', async () =>
   assert.equal(r0.stats.analysesSent, 0, '반응량 0 + 대화 없음: 배경 분석도 없음');
 });
 
-test('core: 큰 변화 직전 프레임은 링 버퍼(30초)가 지나도 직접 질문에 쓰인다, 굵은 글씨 표시는 지운다', async () => {
+test('core: 변화 직전 프레임은 링 버퍼(30초)가 지나도(60초 이내) 직접 질문에 쓰인다, 굵은 글씨 표시는 지운다', async () => {
   const { core, calls, modules } = makeCore({ level: 0 });
   modules.llm.chat = async (o) => { calls.push(o); return { text: '**파란** 창이 떴어' }; };
   const { token } = core.begin({ displayId: 1 });
@@ -251,6 +253,105 @@ test('core: 큰 변화 직전 프레임은 링 버퍼(30초)가 지나도 직접
   const r = await core.analyzeNow({ question: '방금 뭐였지?' });
   assert.equal(r.ok, true);
   assert.equal(calls[0].images.length, 2);
-  assert.equal(Buffer.from(calls[0].images[0].base64, 'base64').toString(), 'before');
+  assert.equal(Buffer.from(calls[0].images[1].base64, 'base64').toString(), 'before');
   assert.ok(!core.getObservations().some((o) => o.text.includes('**')));
+});
+
+test('F1: 질문 종류 판별 — 지금/화면에 뭐 있어 → 지금만, 방금/봤어 → 과거 포함', () => {
+  assert.equal(questionScope('화면에 뭐 있어?'), 'now');
+  assert.equal(questionScope('지금 뭐 떠 있어?'), 'now');
+  assert.equal(questionScope('방금 뭐였지?'), 'past');
+  assert.equal(questionScope('지금 저거 봤어?'), 'past');
+  assert.equal(questionScope('화면 바뀌었어?'), 'past');
+  assert.equal(questionScope(''), 'auto');
+});
+
+test('F1: 사과→자동차→바나나 후 "화면에 뭐 있어?" → 지금(바나나) 1장만', async () => {
+  const { core, calls } = makeCore({ level: 0 });
+  const { token } = core.begin({ displayId: 1 });
+  const scenes = { apple: frame(200, { x: 40, y: 20, w: 40, h: 25 }, 90), car: frame(60), banana: frame(200, { x: 40, y: 20, w: 40, h: 25 }, 210) };
+  const tag = (name) => Buffer.from(name).toString('base64');
+  const show = async (name, n = 5) => {
+    for (let i = 0; i < n; i++) {
+      const t = Date.now();
+      const r = core.onFrame(token, { t, gray: scenes[name], w: W, h: H });
+      core.onJpeg(token, { t, base64: tag(name), w: 1280, h: 720 });
+      void r;
+      await new Promise((r2) => setTimeout(r2, 5));
+    }
+  };
+  await show('apple'); await show('car'); await show('banana');
+  const now = await core.captureForQuestion({ question: '화면에 뭐 있어?' });
+  assert.equal(now.length, 1);
+  assert.equal(Buffer.from(now[0].base64, 'base64').toString(), 'banana');
+  const past = await core.captureForQuestion({ question: '방금 뭐가 바뀌었어?' });
+  assert.equal(past.length, 2);
+  assert.equal(Buffer.from(past[0].base64, 'base64').toString(), 'banana');
+  assert.equal(Buffer.from(past[1].base64, 'base64').toString(), 'car', '직전 = 가장 최근 변화(자동차→바나나)의 직전');
+  assert.equal(calls.length, 0);
+});
+
+test('F1: 60초가 지난 변화의 직전 화면은 붙이지 않는다', async () => {
+  let clock = 1_000_000;
+  const bus = fakeBus();
+  const core = createScreenCore({ bus, settings: fakeSettings({ 'screen.reactLevel': 0 }), mods: () => ({}), now: () => clock });
+  const { token } = core.begin({ displayId: 1 });
+  const a = frame(); const b = frame(200, { x: 30, y: 20, w: 50, h: 30 });
+  for (const g of [a, a, b, b, b, b]) { clock += 200; core.onFrame(token, { t: clock, gray: g, w: W, h: H }); core.onJpeg(token, { t: clock, base64: 'YQ==' }); }
+  assert.equal((await core.captureForQuestion({ question: '방금 뭐였지?' })).length, 2);
+  clock += 61_000;
+  core.onJpeg(token, { t: clock, base64: 'Yg==' });
+  assert.equal((await core.captureForQuestion({ question: '방금 뭐였지?' })).length, 1);
+});
+
+test('F1: 흰 바탕 위 글자·그림 교체(넓은 영역, 적은 화소)도 큰 변화', () => {
+  const d = createDetector();
+  let t = 0;
+  const evs = [];
+  const base = frame(240);
+  // 화면 30% 넓이 창 안에서 글자·그림 일부(약 3%)만 바뀜
+  const scene = (seed) => { const g = frame(240); for (let k = 0; k < 280; k++) { const x = 20 + ((k * 37 + seed * 11) % 60); const y = 10 + ((k * 17 + seed * 5) % 40); g[y * W + x] = 60; } return g; };
+  for (const g of [base, base, scene(1), scene(1), scene(1), scene(1), scene(2), scene(2), scene(2), scene(2)]) { const e = d.push({ t: (t += 200), gray: g, w: W, h: H }); if (e) evs.push(e); }
+  const ch = evs.filter((e) => e.type === 'change');
+  assert.equal(ch.length, 2);
+  assert.ok(ch.every((e) => e.magnitude < 0.12), '화소 비율은 기존 기준(12%) 미만');
+  assert.ok(ch.every((e) => e.big), '넓은 영역 내용 변화는 큰 변화');
+});
+
+test('F2: 집중 모드에서는 배경 화면 분석 LLM 호출 없음, 직접 질문은 허용', async () => {
+  const { core, calls, settings } = makeCore({ level: 7.5 });
+  settings.set('focusMode', true);
+  const { token } = core.begin({ displayId: 1 });
+  core.onJpeg(token, { t: Date.now(), base64: 'YQ==' });
+  const a = frame(200, { x: 30, y: 20, w: 50, h: 30 });
+  const b = frame(60);
+  await feed(core, token, [frame(), frame(), a, a, a, a, b, b, b, b]);
+  core.tick();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(calls.length, 0);
+  assert.ok(core.stats().skipped.focus >= 1);
+  const r = core.analyzeNow({ question: '화면에 뭐 있어?' });
+  await feed(core, token, [b, b]);
+  assert.equal((await r).ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].images.length, 1);
+  assert.equal(policy.shouldAnalyze({ now: 1e6, trigger: 'event', magnitude: 0.5, level: 10, focusMode: true }).reason, 'focus');
+});
+
+test('모니터 번호: 주 모니터 1번, 창 모듈 순서 우선, 없으면 주 모니터→Windows 번호→좌표', () => {
+  const { orderDisplays } = require('../../app/main/screen/displays');
+  const mk = (id, x, w, h, primary, number, sf = 1) => ({ id, bounds: { x, y: 0, width: w, height: h }, scaleFactor: sf, size: { width: w * sf, height: h * sf }, primary, number });
+  const left = mk(11, -1920, 1920, 1080, false, 2);
+  const prim = mk(22, 0, 1707, 960, true, 1, 1.5);
+  const a = orderDisplays([left, prim], null);
+  assert.deepEqual(a.map((d) => d.id), [22, 11]);
+  assert.equal(a[0].name, '1번 모니터 (주 모니터) — 2560.5×1440 @150%'.replace('2560.5', String(1707 * 1.5)));
+  assert.match(a[1].name, /^2번 모니터 — 1920×1080$/);
+  // 창 모듈 순서가 있으면 그대로
+  assert.deepEqual(orderDisplays([prim, left], [{ id: 22 }, { id: 11 }]).map((d) => d.id), [22, 11]);
+  // 창 모듈 목록이 어긋나면(모니터 변경 직후) 기본 규칙
+  assert.deepEqual(orderDisplays([left, prim], [{ id: 99 }]).map((d) => d.id), [22, 11]);
+  const r = mk(33, 2000, 1920, 1080, false, 3);
+  assert.deepEqual(orderDisplays([r, left, prim], null).map((d) => d.index), [1, 2, 3]);
+  assert.deepEqual(orderDisplays([r, left, prim], null).map((d) => d.id), [22, 11, 33]);
 });

@@ -391,3 +391,14 @@ test('LLM이 화면 보기를 고르면 실행하고, 명령이 되물으면 그
   assert.strictEqual(seen.pop().text, '몇 번 모니터를 같이 볼까?');
   bus.removeAllListeners();
 });
+
+test('지원하는 기능(타이머·기억·잠금·넘기기)을 지시문에 알리고, 타이머는 동작으로 실행한다', async () => {
+  const { parseReply, ACTION_GUIDE } = require('../../app/main/conversation/reply');
+  assert.match(ACTION_GUIDE, /기억해줘/);
+  assert.match(ACTION_GUIDE, /컴퓨터 잠가줘/);
+  assert.match(ACTION_GUIDE, /클로드에서 해결하자/);
+  assert.match(ACTION_GUIDE, /내 기능 밖", "할 수 없다"고 말하지 않는다/);
+  assert.deepStrictEqual(parseReply('[실행:timer.set:600] 10분 맞출게').action, { intent: 'timer.set', args: { ms: 600000 } });
+  assert.strictEqual(parseReply('[실행:timer.set:0] x').action, null);
+  assert.strictEqual(parseReply('[실행:system.lock] x').action, null, '잠금은 AI 동작 목록에 없음');
+});

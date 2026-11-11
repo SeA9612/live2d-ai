@@ -45,6 +45,7 @@ class Placement {
         d = d || geo.displayAt(displays, pt) || geo.nearestDisplay(displays, pt);
         if (!(await this._walkWindowTo(tk, d.id, opts.x - a.feet.x))) return cancelled();
         if (typeof opts.y === 'number' && !(await this._hop(tk, opts.y - a.feet.y, 'stand', 'stand'))) return cancelled();
+        if (typeof opts.y === 'number') this.settleSoon();
         return ok('이동했어요');
       }
       d = d || this._currentDisplay();
@@ -52,6 +53,7 @@ class Placement {
       const p = geo.cornerWindowPos(d.workArea, size, corner);
       if (!(await this._walkWindowTo(tk, d.id, p.x))) return cancelled();
       if (corner.startsWith('top') && !(await this._hop(tk, p.y, 'stand', 'stand'))) return cancelled();
+      if (corner.startsWith('top')) this.settleSoon(); // 발 아래가 비어 있으면 잠시 뒤 내려온다(F6)
       return ok('이동했어요');
     });
   }
@@ -84,6 +86,18 @@ class Placement {
     return this._run('sitOn', async (tk) => {
       const w = this.tracker.getWindow(hwnd);
       if (!w || w.minimized || !w.rect) return fail('그 창을 찾을 수 없어요');
+      // 다가가는 동안 최소화·닫힘을 바로 알 수 있게 먼저 추적한다(F3). 실패·취소 때는 아래 finally에서 푼다.
+      this.state.approach = Number(hwnd);
+      this.tracker.track(hwnd);
+      try { return await this._sitOnRun(tk, hwnd, w); } finally {
+        if (this.state.approach === Number(hwnd)) this.state.approach = null;
+        if (this.state.target !== Number(hwnd)) this.tracker.untrack(hwnd);
+      }
+    });
+  }
+
+  async _sitOnRun(tk, hwnd, w) {
+    {
       const a = this.host.anchors();
       const b = this.host.getBounds();
       const displays = this.host.getDisplays();
@@ -97,13 +111,21 @@ class Placement {
       const pos = this._sitPos(w2.rect, a, this.host.getBounds(), displays, check.ratio);
       if (!pos) { await this._dropToGround(tk); return fail('그 창 위에는 앉을 자리가 없어요'); }
       if (!(await this._hop(tk, pos.y, 'stand', 'sit', pos.x))) return cancelled();
+      // 도착했을 때 창이 그새 최소화·닫혔으면 앉지 않고 내려온다(F3)
+      const w3 = this.tracker.getWindow(hwnd);
+      if (!w3 || w3.minimized || !w3.rect) {
+        this.state.pose = 'sit';
+        await this._dropToGround(tk);
+        this._setPose('stand');
+        return fail('창이 내려갔어요');
+      }
       this.state.target = Number(hwnd);
       this.state.ratio = pos.ratio;
       this.state.side = null;
       this.tracker.track(hwnd);
       this._setPose('sit', { target: Number(hwnd) });
       return ok('창 위에 앉았어요');
-    });
+    }
   }
 
   // 바닥(작업 영역 아래 가장자리 = 작업 표시줄 위)에 앉기. 아래에 창이 없을 때 "앉아 있어"가 쓴다.
@@ -126,9 +148,10 @@ class Placement {
   // 앉아 있던 자리에서 일어나 바닥에 선다(바닥 앉기·창 위 앉기 모두)
   standUp() {
     return this._run('standUp', async (tk) => {
-      if (this.state.pose === 'sit') { if (!(await this._dropToGround(tk))) return cancelled(); return ok('일어났어요'); }
-      const d = this._currentDisplay();
-      if (!(await this._ensureGrounded(tk, d))) return cancelled();
+      if (this.state.pose === 'stand') return ok('이미 서 있어요');
+      if (this.state.pose === 'sit' || this.state.pose === 'lean') { if (!(await this._dropToGround(tk))) return cancelled(); }
+      else { const d = this._currentDisplay(); if (!(await this._ensureGrounded(tk, d))) return cancelled(); }
+      this._setPose('stand'); // 이미 바닥 높이라 깡충이 없어도 자세는 바꾼다(F2)
       return ok('일어났어요');
     });
   }
@@ -452,10 +475,21 @@ class Placement {
     const d = geo.displayAt(displays, feetPt) || geo.displayAt(displays, edgePt);
     if (!d) return null;
     if (feetPt.x < d.workArea.x || feetPt.x >= geo.right(d.workArea)) return null;
-    return { x, display: d, y: geo.groundWindowY(d.workArea, a.feet.y) };
+    const y = geo.groundWindowY(d.workArea, a.feet.y);
+    // 바닥에 선 채 팔꿈치가 창 옆면에 닿아야 한다. 높이 떠 있는 창이면 허공에 기대지 않고 거절(F5)
+    const elbowY = y + a.leanElbow.y;
+    if (elbowY < rect.y + 4 || elbowY > geo.bottom(rect) - 4) return null;
+    return { x, display: d, y };
   }
 
   _onTargetChanged(ev) {
+    if (this.state.busy && this.state.approach != null && ev.hwnd === this.state.approach && (ev.state === 'minimized' || ev.state === 'closed' || !ev.rect)) {
+      // 앉으러 가는 중에 그 창이 내려가면 하던 동작을 멈추고 바닥으로(F3)
+      this.state.approach = null;
+      this.tracker.untrack(ev.hwnd);
+      this._drop(ev.state === 'closed' ? '창이 닫혔어요' : '창이 내려갔어요');
+      return;
+    }
     if (this.state.target == null || ev.hwnd !== this.state.target) return;
     if (this.state.busy) return;
     if (ev.state === 'minimized' || ev.state === 'closed' || !ev.rect) {
@@ -476,10 +510,58 @@ class Placement {
 
   // 대상 창을 잃으면 가까운 화면 바닥으로 내려온다(보이지 않는 곳에 남지 않음)
   _drop(reason) {
-    this._run('drop', async (tk) => {
-      await this._dropToGround(tk);
+    return this._run('drop', async (tk) => {
+      if (!(await this._dropToGround(tk))) return cancelled();
+      // 기대기처럼 이미 바닥 높이면 깡충이 없으므로 여기서 꼭 서기 자세를 알린다(F2)
+      this._setPose('stand');
       this.bus.emitEvent('window.placementLost', { reason });
       return ok(reason);
+    });
+  }
+
+  // 발 아래가 비어 있으면(끌어 놓기·위 모서리) 잠시 뒤 가장 가까운 아래 면으로 내려온다:
+  // 발 아래 보이는 창 위 가장자리가 있으면 거기 걸터앉고, 없으면 바닥에 선다(F6).
+  settleSoon(ms = 700) {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => { this.settleTimer = null; this._settleBelow(); }, ms);
+  }
+
+  isMidAir() {
+    if (this.state.pose !== 'stand') return false;
+    const displays = this.host.getDisplays();
+    const f = this._feet();
+    const d = geo.displayAt(displays, f) || geo.nearestDisplay(displays, f);
+    if (!d) return false;
+    return this.host.getBounds().y < geo.groundWindowY(d.workArea, this.host.anchors().feet.y) - 2;
+  }
+
+  _settleBelow() {
+    if (this.state.busy || this.state.pose !== 'stand' || (this.host.isDragging && this.host.isDragging())) return null;
+    if (!this.isMidAir()) return null;
+    const a = this.host.anchors();
+    const b = this.host.getBounds();
+    const fx = b.x + a.feet.x, fy = b.y + a.feet.y;
+    const displays = this.host.getDisplays();
+    let list = [];
+    try { list = this.tracker.listWindows({ includeMinimized: false }) || []; } catch { list = []; }
+    const below = list.filter((w) => w.rect && !w.minimized && !w.maximized && w.rect.x <= fx && fx < geo.right(w.rect) && w.rect.y >= fy - 2
+      && geo.topEdgeVisible(list, w, fx - 30, fx + 30)).sort((p, q) => p.rect.y - q.rect.y);
+    for (const w of below) {
+      const pos = this._sitPos(w.rect, a, b, displays, (fx - w.rect.x) / w.rect.width);
+      if (!pos) continue;
+      return this._run('settle', async (tk) => {
+        if (!(await this._hop(tk, pos.y, 'stand', 'sit', pos.x))) return cancelled();
+        this.state.target = Number(w.hwnd);
+        this.state.ratio = pos.ratio;
+        this.tracker.track(w.hwnd);
+        this._setPose('sit', { target: Number(w.hwnd) });
+        return ok('창 위에 내려앉았어요');
+      });
+    }
+    return this._run('settle', async (tk) => {
+      if (!(await this._dropToGround(tk))) return cancelled();
+      this._setPose('stand');
+      return ok('바닥으로 내려왔어요');
     });
   }
 
@@ -522,6 +604,7 @@ class Placement {
   }
 
   dispose() {
+    clearTimeout(this.settleTimer);
     this._cancel('dispose');
     this._clearRoam();
     this._detach();

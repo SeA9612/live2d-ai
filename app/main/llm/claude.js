@@ -200,7 +200,12 @@ class ClaudeProvider {
     this.live.add(handle);
     const t0 = Date.now();
     const content = [{ type: 'text', text: composeClaudeText({ system, messages }) }];
-    for (const im of imgs) content.push({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.base64 } });
+    imgs.forEach((im, i) => {
+      // 화면 팀: 이미지마다 이름표(예: "지금 화면", "변화 직전 화면")를 바로 앞 글 블록으로 붙인다
+      const label = images[i] && images[i].label;
+      if (label) content.push({ type: 'text', text: `[이미지 ${i + 1}: ${String(label).slice(0, 80)}]` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.base64 } });
+    });
 
     try {
       const out = await new Promise((resolve, reject) => {

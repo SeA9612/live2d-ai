@@ -49,7 +49,7 @@ const EMAIL_RE = /[\w.+-]+@[\w-]+(\.[\w-]+)+/;
 const DATE_RE = /\d{1,2}\s*월\s*\d{1,2}\s*일|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}|(^|[^\d])\d{1,2}\s*[./]\s*\d{1,2}([^\d]|$)/;
 const AGE_RE = /\d{1,3}\s*(살|세)|\d{2,4}\s*년생/;
 const INFO_TYPES = [
-  { keys: ['주소', '집주소', '사는곳'], test: hasAddress },
+  { keys: ['주소', '집주소', '주소지', '사는곳', '사는데', '거주지', '동네'], test: hasAddress },
   { keys: ['전화번호', '번호', '전화', '휴대폰번호', '핸드폰번호', '폰번호', '전번'], test: (s) => PHONE_RE.test(s) },
   { keys: ['연락처'], test: (s) => PHONE_RE.test(s) || EMAIL_RE.test(s) },
   { keys: ['이메일', '메일', '메일주소', '이메일주소'], test: (s) => EMAIL_RE.test(s) },
@@ -793,8 +793,16 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   //   값 모양(주소 꼴·전화번호·이메일·날짜·나이)이 있거나, ⓑ 2글자 이상 핵심어가 더 긴 낱말 안에 들어 있음.
   //   글자 일부만 같은 경우("집"↔"집중", "폰"↔"아이폰")는 어느 쪽도 아니다.
   // 간접 일치가 하나라도 있거나 후보가 FORGET_AUTO_MAX(2)개를 넘으면 바로 지우지 않고 확인을 요구한다.
-  function forgetTerms(q) {
-    let terms = text.keyTerms(q);
+  // 두 낱말로 된 정보 종류 말("사는 곳", "사는 데", "집 주소")은 한 낱말("주소")로 바꿔 본다.
+  const INFO_PHRASES = [[/사는\s*(곳|데)|거주지|주소지|집\s*주소/g, ' 주소 ']];
+  // 확인·지시·흔한 말만으로 된 잊기 요청은 받지 않는다("응", "그거", "네"). 명령 쪽 확인 대답이 새로 들어온 경우 대비.
+  const CLARIFY_WORDS = new Set(['응', '웅', '어', '네', '예', '넵', '그래', '그래요', '그럼', '좋아', '알았어', '알겠어', '오케이', 'ok', '맞아',
+    '그렇게', '해줘', '해', '지워', '지워줘', '잊어', '잊어줘', '그거', '이거', '저거', '그것', '이것', '저것', '그건', '이건', '저건',
+    '아니', '아니야', '취소', '전부', '다', '모두', '그냥', '빨리', '얼른', '제발', '진짜', '정말', '좀', '꼭']);
+  function forgetTerms(q0) {
+    let q = text.normalize(q0);
+    for (const [re, to] of INFO_PHRASES) q = q.replace(re, to);
+    let terms = text.keyTerms(q).filter((x) => !CLARIFY_WORDS.has(text.compact(x)));
     if (!terms.length) {
       // "나이 잊어줘"처럼 조사 떼기로 사라지는 정보 종류 말은 그대로 쓴다
       terms = text.normalize(q).split(' ').filter((w) => INFO_BY_KEY.has(w));
@@ -822,14 +830,15 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
     const q = String(query || '').trim();
     if (!q) throw new Error('무엇을 잊을지 알려주세요');
     const terms = forgetTerms(q);
-    if (!terms.length) throw new Error('잊을 내용을 알아들을 수 없습니다');
     const candidates = [];
     for (const i of items) {
-      const m = matchItem(i, terms);
+      const m = terms.length ? matchItem(i, terms) : null;
       if (m) candidates.push({ ...i, match: m });
     }
     const needConfirm = candidates.some((c) => c.match === 'indirect') || candidates.length > FORGET_AUTO_MAX;
-    return { query: q, terms, candidates, needConfirm };
+    // 알아들을 낱말이 없거나, 한 글자 낱말뿐인데 그 낱말을 가진 장기 기억도 없으면 다시 묻게 한다.
+    const needClarify = !terms.length || (terms.every((x) => text.compact(x).length < 2) && !candidates.length);
+    return { query: q, terms, candidates, needConfirm, needClarify };
   }
 
   // forget(query) — 직접 일치 2개 이하면 바로 잊는다. 아니면 지우지 않고
@@ -837,6 +846,10 @@ function createMemory({ paths, bus, now = () => Date.now() }) {
   // forget(query, { confirm:true }) — 후보 전부를 잊는다. { confirm:true, ids:[…] } — 후보 중 고른 것만 잊는다.
   function forget(query, { confirm = false, ids = null } = {}) {
     const pv = previewForget(query);
+    if (pv.needClarify) {
+      // 잊을 말을 알아들을 수 없음: 아무것도 지우거나 잊은 항목을 만들지 않는다.
+      return { needClarify: true, query: pv.query, candidates: [], tombstone: null, deleted: [] };
+    }
     if (pv.needConfirm && confirm !== true) {
       return { needConfirm: true, query: pv.query, candidates: pv.candidates, tombstone: null, deleted: [] };
     }

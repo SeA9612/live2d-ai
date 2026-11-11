@@ -17,9 +17,18 @@ function intersectArea(a, b) {
 
 const clamp = (v, lo, hi) => (hi < lo ? lo : Math.min(hi, Math.max(lo, v)));
 
-// 왼쪽→오른쪽, 위→아래 순서로 정렬(번호 매기기용)
+// 번호 매기기용 정렬(0번 = "1번 모니터"). Windows 디스플레이 번호(number, \\.\DISPLAYn)를 모두 알면 그 순서,
+// 모르면 주 모니터 먼저, 나머지는 왼쪽→오른쪽·위→아래. (2026-11-11 재검증 F7: Windows 설정 번호와 맞춤)
 function sortDisplays(displays) {
-  return [...displays].sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+  const all = displays.every((d) => Number.isFinite(d.number)) && new Set(displays.map((d) => d.number)).size === displays.length;
+  if (all) return [...displays].sort((a, b) => a.number - b.number);
+  return [...displays].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0) || a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+}
+
+// 모니터 이름(명령 답·설정 화면 공통): "1번 모니터(주 모니터)"
+function displayLabel(sorted, i) {
+  const d = sorted[i];
+  return d ? `${i + 1}번 모니터${d.primary ? '(주 모니터)' : ''}` : '';
 }
 
 function displayAt(displays, p) {
@@ -217,7 +226,25 @@ function scaleAnchors(anchors, from, to) {
   return out;
 }
 
+// 창이 그 점에서 앞(z가 더 작은 = 더 위) 창에 가려졌는지. list: 추적기 listWindows 결과(z 0 = 맨 앞)
+function occludedAt(list, win, p) {
+  const z = win.z == null ? 0 : win.z;
+  return (list || []).some((w) => w.hwnd !== win.hwnd && w.rect && !w.minimized && (w.z == null ? 0 : w.z) < z && contains(w.rect, p));
+}
+
+// 창 위 가장자리의 [x0, x1] 구간(캐릭터가 앉을 자리)이 보이는지: 가운데 점이 보이고, 세 점 중 두 점 이상 보이면 true
+function topEdgeVisible(list, win, x0, x1) {
+  const r = win.rect;
+  const a = Math.max(r.x + 1, Math.min(x0, x1)), b = Math.min(right(r) - 1, Math.max(x0, x1));
+  if (b < a) return false;
+  const y = r.y + 1;
+  const mid = (a + b) / 2;
+  if (occludedAt(list, win, { x: mid, y })) return false;
+  return [a, b].filter((x) => !occludedAt(list, win, { x, y })).length >= 1;
+}
+
 module.exports = {
+  occludedAt, topEdgeVisible, displayLabel,
   contains, intersectArea, clamp, sortDisplays, displayAt, nearestDisplay, displayForRect,
   sharedEdge, findDisplayPath, groundWindowY, cornerWindowPos, visibleRatio, restorePosition,
   coversMonitor, isFullscreenWindow, physToDipRect, dipToPhysRect, pickRoamTarget, emptierSide, scaleAnchors,

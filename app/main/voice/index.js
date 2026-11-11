@@ -5,6 +5,7 @@ const path = require('path');
 const { Sidecar, resolveVoiceDir } = require('./sidecar');
 const { VoiceClient } = require('./client');
 const { TranscriptGate } = require('./rules');
+const { nameVariants } = require('./names');
 
 const PREVIEW_TEXT = '안녕! 오늘 하루는 어땠어? 나는 네 목소리가 궁금했어.';
 const PLAYER_START_MS = 4000;    // tts.audio 후 재생 시작 신호를 기다리는 시간
@@ -434,7 +435,8 @@ function createVoice(ctx, deps = {}) {
   sidecar.start();
 
   return {
-    stopSpeaking, setMic, toggleMic, preview, synthesize, restart,
+    stopSpeaking, setMic, toggleMic, preview, synthesize,
+    nameVariants: () => nameVariants(settings.get('character.name')), restart,
     voiceDir,
     nearFieldCalibration: () => ({ history: calibHistory(), sensitivity: sensitivity() }),
     status: () => ({ ...status }),

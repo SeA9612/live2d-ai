@@ -38,12 +38,24 @@ function init(ctx) {
     return { width: Math.round(BASE_SIZE.width * s), height: Math.round(BASE_SIZE.height * s) };
   }
 
+  // 모니터 번호는 Windows 디스플레이 번호(\\.\DISPLAYn, 보통 주 모니터 = 1)를 따른다. 화면 구성이 바뀌면 다시 읽는다.
+  let monitorCache = null;
+  function windowsNumbers() {
+    if (!monitorCache) monitorCache = win32.monitors();
+    return monitorCache;
+  }
   function getDisplays() {
     const primaryId = screen.getPrimaryDisplay().id;
-    return geo.sortDisplays(screen.getAllDisplays().map((d) => ({
-      id: d.id, label: d.label, bounds: d.bounds, workArea: d.workArea,
-      scaleFactor: d.scaleFactor, primary: d.id === primaryId,
-    })));
+    const mons = windowsNumbers();
+    return geo.sortDisplays(screen.getAllDisplays().map((d) => {
+      let phys = d.bounds;
+      try { if (screen.dipToScreenRect) phys = screen.dipToScreenRect(null, d.bounds); } catch { /* DIP 그대로 */ }
+      const m = mons.find((x) => x.monitor.x === phys.x && x.monitor.y === phys.y);
+      return {
+        id: d.id, label: d.label, bounds: d.bounds, workArea: d.workArea,
+        scaleFactor: d.scaleFactor, primary: d.id === primaryId, number: m ? m.number : null,
+      };
+    }));
   }
 
   function anchors() {
@@ -170,6 +182,7 @@ function init(ctx) {
     bus.emitEvent('char.pose', { pose: 'stand' });
     persistNow();
     emitState();
+    placement.settleSoon(); // 공중에 놓였으면 잠시 뒤 아래 창 위 가장자리나 바닥으로(재검증 F6)
   }
 
   bus.on('char.dragged', (ev) => {
@@ -261,6 +274,7 @@ function init(ctx) {
     if (!win || win.isDestroyed() || drag) return;
     const pose = placement.state.pose;
     if (pose === 'sit' || pose === 'sitFloor' || pose === 'lean' || pose === 'transition') return; // 서 있는 자리만 저장
+    if (placement.isMidAir()) return; // 공중(끌어 놓은 곳·위 모서리)은 저장하지 않는다(F6)
     const b = getBounds();
     const d = geo.displayForRect(getDisplays(), b);
     settings.set('window.bounds', { x: b.x, y: b.y, displayId: d ? d.id : null });
@@ -274,6 +288,7 @@ function init(ctx) {
   // ───── 화면 구성 변경 ─────
   let displayTimer = null;
   const onDisplays = () => {
+    monitorCache = null;
     clearTimeout(displayTimer);
     displayTimer = setTimeout(() => {
       const moved = placement.ensureVisible();

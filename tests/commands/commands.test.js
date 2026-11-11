@@ -44,7 +44,7 @@ const DISPLAYS = [
   { id: 22, primary: true, workArea: { x: 0, y: 0, width: 2560, height: 1392 } },
 ];
 
-function makeWindowMod({ displays = DISPLAYS, windows = [], bounds = { x: 1000, y: 600, width: 400, height: 700 } } = {}) {
+function makeWindowMod({ displays = DISPLAYS, windows = [], bounds = { x: 1000, y: 600, width: 400, height: 700 }, curDisplay = null } = {}) {
   const calls = [];
   const rec = (name) => (...a) => { calls.push([name, ...a]); return Promise.resolve({ ok: true, message: '' }); };
   return {
@@ -60,7 +60,7 @@ function makeWindowMod({ displays = DISPLAYS, windows = [], bounds = { x: 1000, 
     },
     tracker: { listWindows: () => windows.map((w, z) => ({ z, minimized: false, ...w })) },
     getDisplays: () => displays,
-    state: () => ({ bounds, displayId: 22 }),
+    state: () => ({ bounds, displayId: curDisplay }),
   };
 }
 
@@ -890,4 +890,369 @@ test('모니터 이동 되묻기도 같은 답 형태("다른 모니터로 가�
   await s.say('다른 모니터로 가줘');
   await s.say('오른쪽 모니터');
   assert.deepEqual(w.calls.pop(), ['goToDisplay', 2]);
+});
+
+// ───── 재검증 04 F5·F6: 넘기기 표현과 handoff.run(앱 먼저 열고 바로 안내) ─────
+test('넘기기 표현: "이거 클로드에서 해결하자" 등 → llm.solve(대상 맞춤)', () => {
+  const s = setup();
+  for (const [t, target] of [['이거 클로드에서 해결하자', 'claude'], ['GPT에 물어볼래', 'chatgpt'], ['클로드로 넘기자', 'claude'], ['지피티한테 맡기자', 'chatgpt'], ['챗GPT한테 물어보자', 'chatgpt'], ['이 질문 클로드에 보내자', 'claude']]) {
+    const p = s.api.parse(t);
+    assert.equal(p && p.intent, 'llm.solve', t);
+    assert.equal(p.args.target, target, t);
+  }
+});
+
+test('llm.solve는 handoff.run을 쓰고 onOpened 안내를 바로 내보낸다(자동 붙여넣기·전송 없음)', async () => {
+  const calls = [];
+  const handoff = {
+    open: async () => { throw new Error('run이 있으면 open 직접 호출 안 함'); },
+    prepare: async () => { throw new Error('run이 있으면 prepare 직접 호출 안 함'); },
+    run: async (o) => {
+      calls.push(['run', o.target, o.request, Array.isArray(o.recentTurns)]);
+      o.onOpened({ opened: { ok: true }, message: '클로드를 열었어. 질문 정리해서 복사할게, 잠깐만!' });
+      calls.push(['after-onOpened']);
+      return { ok: true, copied: true, message: '클로드를 열었어. 질문 정리해서 복사했어, 붙여넣고 보내 줘. 여기서 같이 해결해보자!' };
+    },
+  };
+  const s = setup({ modules: { llm: { handoff } } });
+  s.bus.on('app.notice', () => calls.push(['notice']));
+  await s.say('엑셀 매크로가 자꾸 오류 나');
+  const r = await s.say('이거 클로드에서 해결하자', 'user_voice');
+  assert.deepEqual(calls, [['run', 'claude', '엑셀 매크로가 자꾸 오류 나', true], ['notice'], ['after-onOpened']]);
+  assert.equal(s.bus.of('app.notice')[0].message, '클로드를 열었어. 질문 정리해서 복사할게, 잠깐만!');
+  assert.equal(r.ok, true);
+  assert.match(r.message, /붙여넣고 보내 줘/);
+  // 정리 실패(앱은 열림) → 이유와 함께 ok
+  handoff.run = async () => ({ ok: true, copied: false, message: '클로드는 열어 뒀어. 그런데 질문을 정리하지 못했어(구독 사용 한도에 닿았어). 물어볼 내용을 직접 적어 줘.' });
+  const r2 = await s.say('클로드로 넘기자');
+  assert.match(r2.message, /\[감정:worry\].*정리하지 못했어/);
+  // 열기 실패
+  handoff.run = async () => ({ ok: false, copied: false, message: '클로드 앱을 찾지 못했어요 질문도 복사하지 못했어.' });
+  assert.equal((await s.say('클로드로 넘기자')).ok, false);
+  assert.equal(Object.keys(handoff).includes('send'), false);
+});
+
+// ───── 재검증 03 F1·F4·F7·F8 ─────
+test('F1: 최대화 창 뒤에 가려진 창은 후보가 아니다 → 묻지 않고 바닥', async () => {
+  const MAX2 = { hwnd: 50, title: 'E2E-MAX', maximized: true, rect: { x: 0, y: 0, width: 2560, height: 1392 } };
+  const HIDDEN = { hwnd: 51, title: 'E2E-HIDDEN-BEHIND', rect: { x: 800, y: 420, width: 900, height: 900 } };
+  const w = seatWin([MAX2, HIDDEN]); // 순서 = z(0이 맨 앞)
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('앉아 있어');
+  assert.deepEqual(w.calls, [['sitFloor']]);
+  assert.doesNotMatch(r.message, /HIDDEN/);
+  assert.equal(s.api.getPending(), null);
+  // 발 높이 창(a)도 앞 창에 가려지면 제외
+  const NEAR = { hwnd: 52, title: '가려진 발밑 창', rect: { x: 900, y: 1260, width: 800, height: 120 } };
+  const w2 = seatWin([MAX2, NEAR]);
+  await setup({ modules: { window: w2 } }).say('앉아 있어');
+  assert.deepEqual(w2.calls, [['sitFloor']]);
+  // 작은 창이 자리 가운데를 덮으면 제외
+  const SMALL = { hwnd: 53, title: '작은 창', rect: { x: 1150, y: 100, width: 100, height: 600 } }; // 위가 너무 높아 자신은 앉을 수 없음
+  const w3 = seatWin([SMALL, { ...HIDDEN }]);
+  await setup({ modules: { window: w3 } }).say('앉아 있어');
+  assert.deepEqual(w3.calls, [['sitFloor']]);
+});
+
+test('F8: 몸 앞 창의 아래 끝이 발보다 위여도 위 가장자리가 앉을 만하면 묻는다', async () => {
+  const UPPER = { hwnd: 60, title: '위쪽 창', rect: { x: 900, y: 700, width: 800, height: 410 } }; // 아래 끝 1110 < 발 1279
+  const w = seatWin([UPPER]);
+  const s = setup({ modules: { window: w } });
+  assert.equal((await s.say('앉아 있어')).message, '[동작:tilt] 바닥에 앉을까, 이 창("위쪽 창") 위에 앉을까?');
+  // 몸과 겹치지 않는(캐릭터 위쪽 600보다 위에서 끝나는) 창은 제외
+  const w2 = seatWin([{ hwnd: 61, title: '먼 위 창', rect: { x: 900, y: 200, width: 800, height: 300 } }]);
+  await setup({ modules: { window: w2 } }).say('앉아 있어');
+  assert.deepEqual(w2.calls, [['sitFloor']]);
+});
+
+test('F4: "일어나", "일어나줘", "일어나죠", "일어서", "그만 앉아" → standUp', async () => {
+  for (const t of ['일어나', '일어나줘', '일어나죠', '일어서', '그만 앉아']) {
+    const w = seatWin([], 'sitFloor');
+    w.placement.standUp = () => { w.calls.push(['standUp']); return Promise.resolve({ ok: true }); };
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls, [['standUp']], t);
+    assert.match(r.message, /일어났어/);
+  }
+  const w = seatWin([], 'stand');
+  w.placement.standUp = () => { throw new Error('부르면 안 됨'); };
+  assert.match((await setup({ modules: { window: w } }).say('일어나')).message, /서 있어/);
+  assert.equal(setup().api.parse('일어나?'), null);
+  assert.ok(setup().api.intents.includes('window.standUp'));
+});
+
+test('F7: 모니터 되묻기에 주 모니터가 몇 번인지 함께 말한다', async () => {
+  const calls = [];
+  const screen = { start: async (o) => { calls.push(o); return { ok: true }; }, stop: async () => {} };
+  const NUMBERED = [{ ...DISPLAYS[1] }, { ...DISPLAYS[0] }]; // 창 팀 getDisplays 순서(Windows 번호): 1번 = 주
+  const s = setup({ modules: { window: makeWindowMod({ displays: NUMBERED }), screen } });
+  assert.match((await s.say('화면 같이 보자')).message, /1번부터 2번까지 있어\. 주 모니터는 1번이야\./);
+  await s.say('메인 화면');
+  assert.deepEqual(calls, [{ displayId: 22 }]);
+  const s2 = setup({ modules: { window: makeWindowMod({ displays: [...NUMBERED, { id: 33, workArea: { x: 2560, y: 0, width: 1920, height: 1080 } }] }) } });
+  assert.match((await s2.say('다른 모니터로 가줘')).message, /주 모니터는 1번이야/);
+});
+
+// ───── 재검증 02 음성 인식 정규화(받아쓰기 그대로) ─────
+test('STT 오인식 고치기: 원문으로 안 될 때만', () => {
+  const s = setup();
+  const P = (t) => { const p = s.api.parse(t); return p && p.intent; };
+  const cases = [
+    ['목소리 거쳐', 'voice.output'], ['목소리 거주어', 'voice.output'], ['화면 공유 거죠', 'screen.stop'], ['마이크 고쳐', 'mic.set'], ['음성 거쳐요', 'voice.output'],
+    ['오른쪽 아래로 가져와', 'window.moveTo'], ['숨어 주어', 'window.hide'], ['오른쪽 아래로 가 저요', 'window.moveTo'], ['오른쪽 아래로 갖출래', 'window.moveTo'],
+    ['집중 모두 켜줘', 'settings.focus'], ['집중 모두 거쳐', 'settings.focus'], ['이건 이자죠', 'memory.forget'], ['그거 이자죠', 'memory.forget'],
+    ['돌아다녀도드', 'window.startRoam'], ['산책해도드', 'window.startRoam'], ['가리지나', 'window.stepAside'], ['돌아다니지나', 'window.stopRoam'],
+    ['타임업 취소해줘', 'timer.cancel'], ['5분 타임은 맞춰줘', 'timer.set'], ['체스 GPT 열어줘', 'llm.open'], ['체즈 GPT 열어줘', 'llm.open'],
+    ['지금 몇이야', 'time.now'], ['몇이예요', 'time.now'], ['이 창의 기대죠', 'window.lean'], ['이 창을 기대줘', 'window.lean'],
+    ['음 소거해줘', 'voice.output'], ['2번 모니카로 가줘', 'window.goToDisplay'], ['소리 끼워줘', 'voice.volumeUp'],
+  ];
+  for (const [t, intent] of cases) assert.equal(P(t), intent, t);
+  assert.equal(s.api.parse('집중 모두 거쳐').args.on, false);
+  assert.equal(s.api.parse('목소리 거쳐').args.on, false);
+  // 함정 문장: 명령이 되면 안 됨
+  for (const t of ['물 좀 가져와', '이거 가져와', '그 사람 주어가 없어', '시간이 벌써 지나', '어제 잘 지냈지 마', '그거 좋도드', '선물 가져와 줘', '목소리 고쳐야 해', '집중 모두 다 해', '타임은 금이야', '내일 같이 가죠', '그거 좋죠', '기대된다!', '그 영화 진짜 기대돼', '친구가 비켜 달래']) {
+    assert.equal(P(t), null, t);
+  }
+});
+
+test('요청 어미로 끝나는 물음("…줄래?")은 질문으로 막지 않는다', () => {
+  const s = setup();
+  for (const [t, intent] of [['숨어 줄래?', 'window.hide'], ['앉아 줄래?', 'window.sit'], ['바닥에 앉아 줄래?', 'window.sitFloor'], ['이 창에 기대 줄래?', 'window.lean'], ['가만히 있어 줄래?', 'window.stopRoam'], ['숨어 줄 수 있어?', 'window.hide']]) {
+    const p = s.api.parse(t);
+    assert.equal(p && p.intent, intent, t);
+  }
+  for (const t of ['앉아 있어?', '숨어 있어?', '바닥에 앉아 있어?']) assert.equal(s.api.parse(t), null, t);
+});
+
+test('이름 변형 부름말: 희요리·히오리·이요리·희유리·히요리의', () => {
+  const s = setup();
+  for (const t of ['희요리 비켜줘', '히오리야 숨어줘', '이요리 비켜줘', '희유리 비켜줘', '히요리의 비켜줘', '숨어줘 희요리야']) {
+    assert.ok(s.api.parse(t), t);
+  }
+});
+
+test('음성 "기억해"(줘·둬·놔 없음)·"기억해?"는 저장 요청이 아니다', async () => {
+  const items = [];
+  const memory = { remember: async (t) => { items.push(t); return { text: t }; }, parseMemoryIntent: require('../../app/main/memory/intent.js').parseMemoryIntent };
+  const s = setup({ modules: { memory } });
+  assert.equal((await s.say('내 생일 기억해', 'user_voice')).handled, false);
+  assert.equal((await s.say('내 생일 기억해?', 'user_chat')).handled, false);
+  assert.equal(items.length, 0);
+  assert.equal((await s.say('내 생일은 3월 2일이야 기억해줘', 'user_voice')).handled, true);
+  assert.equal((await s.say('이건 기억해 둬', 'user_voice')).handled, true);
+  assert.equal(items.length, 2);
+});
+
+test('되묻기 답 오인식: "두 번 하면", "오른쪽 가면", "메인 아년", "매일 안녕", "그럼 있는 족", "두 번으로 가죠"', async () => {
+  const CHROME = { hwnd: 32, title: '새 탭 - Chrome', rect: { x: -1800, y: 100, width: 1200, height: 800 } };
+  for (const [t, id] of [['두 번 하면', 22], ['2번 안연', 22], ['오른쪽 가면', 22], ['메인 아년', 22], ['매일 안녕', 22], ['그럼 있는 족', 11], ['두 번으로 가죠', 22]]) {
+    const calls = [];
+    const screen = { start: async (o) => { calls.push(o); return { ok: true }; }, stop: async () => {} };
+    const s = setup({ modules: { window: makeWindowMod({ windows: [CHROME] }), screen } });
+    await s.say('화면 같이 보자');
+    await s.say(t, 'user_voice');
+    assert.deepEqual(calls, [{ displayId: id }], t);
+  }
+});
+
+// ───── 재검증 01(대화·명령) ─────
+function memFake({ candidates = [{ id: 'a1', text: '우리 집은 망원동이야' }] } = {}) {
+  const calls = [];
+  const mem = {
+    calls,
+    parseMemoryIntent: require('../../app/main/memory/intent.js').parseMemoryIntent,
+    remember: async (t) => { calls.push(['remember', t]); return { text: t }; },
+    forget: async (q, o) => {
+      calls.push(['forget', q, o || null]);
+      if (o && o.confirm) return { deleted: candidates.filter((c) => o.ids.includes(c.id)) };
+      if (/^(?:응|그거)$/.test(q)) return { needClarify: true, candidates: [], deleted: [] };
+      return { needConfirm: true, candidates, deleted: [] };
+    },
+  };
+  return mem;
+}
+
+test('#1·#6: 잊기 확인에 "응 잊어줘"·"네 지워 주세요"·"응 지워"·"그래 잊어"·"응, 지워 줘"는 "예"(새 잊기 아님)', async () => {
+  for (const ans of ['응 잊어줘', '네 지워 주세요', '응 지워', '그래 잊어', '응, 지워 줘', '응']) {
+    const mem = memFake();
+    const s = setup({ modules: { memory: mem } });
+    await s.say('주소 잊어줘');
+    assert.equal(s.api.getPending().kind, 'forgetConfirm');
+    const r = await s.say(ans);
+    assert.deepEqual(mem.calls.map((c) => [c[0], c[1], c[2] && c[2].ids]), [['forget', '주소', null], ['forget', '주소', ['a1']]], ans);
+    assert.match(r.message, /잊었어: "우리 집은 망원동이야"/, ans);
+    assert.equal(s.api.getPending(), null);
+  }
+});
+
+test('#2: 확인 중 "그거 잊어줘"/"그거 지워" = 예(후보 1개), 후보 여럿이면 어느 것인지 다시 묻기', async () => {
+  for (const ans of ['그거 잊어줘', '그거 지워']) {
+    const mem = memFake();
+    const s = setup({ modules: { memory: mem } });
+    await s.say('주소 잊어줘');
+    await s.say(ans);
+    assert.deepEqual(mem.calls[1][2].ids, ['a1'], ans);
+  }
+  const two = [{ id: 'a1', text: '우리 집은 망원동이야' }, { id: 'a2', text: '회사 주소는 강남이야' }];
+  const mem = memFake({ candidates: two });
+  const s = setup({ modules: { memory: mem } });
+  await s.say('주소 잊어줘');
+  assert.match((await s.say('그거 잊어줘')).message, /어느 거야\?/);
+  assert.equal(mem.calls.length, 1);
+  await s.say('2번');
+  assert.deepEqual(mem.calls[1][2].ids, ['a2']);
+});
+
+test('#2: 확인이 없을 때 "그거 잊어줘"는 방금 기억한 것, 모르면 되묻기(오래된 아무 말 아님)', async () => {
+  const mem = memFake();
+  const s = setup({ modules: { memory: mem } });
+  await s.say('오늘은 코드 연습했어'); // 명령 아님(오래된 말)
+  s.clock.advance(5 * 60_000);
+  assert.match((await s.say('그거 잊어줘')).message, /뭘 잊을지/);
+  assert.equal(mem.calls.length, 0);
+  await s.say('내 혈액형은 A형이야 기억해줘');
+  await s.say('그거 잊어줘');
+  assert.deepEqual(mem.calls.at(-1).slice(0, 2), ['forget', '내 혈액형은 A형이야']);
+  // 바로 앞(2분 안) 사용자 말은 대상이 될 수 있다
+  const mem2 = memFake();
+  const s2 = setup({ modules: { memory: mem2 } });
+  await s2.say('우리 집 비밀번호 힌트는 고양이야');
+  await s2.say('이거 잊어줘');
+  assert.deepEqual(mem2.calls.at(-1).slice(0, 2), ['forget', '우리 집 비밀번호 힌트는 고양이야']);
+  // 확인 없이 "응 잊어줘"는 "응"을 잊지 않는다
+  const mem3 = memFake();
+  const s3 = setup({ modules: { memory: mem3 } });
+  assert.match((await s3.say('응 잊어줘')).message, /뭘 잊을지/);
+  assert.equal(mem3.calls.length, 0);
+});
+
+test('기억 팀 needClarify → "무엇을 잊을까?"(확인 대기 없음, 저장 안 함)', async () => {
+  const mem = memFake();
+  mem.forget = async (q) => { mem.calls.push(['forget', q]); return { needClarify: true, candidates: [], deleted: [] }; };
+  const s = setup({ modules: { memory: mem } });
+  const r = await s.say('그 얘기 잊어줘');
+  assert.equal(r.message, '[동작:tilt] 무엇을 잊을까? 예: "내 주소 잊어줘"');
+  assert.equal(r.noSave, true);
+  assert.equal(s.api.getPending(), null);
+});
+
+test('#5: 잠금 확인 "응 잠가"·"응 잠가줘"·"그래 잠가"·"네 잠궈 주세요" → 잠금, 못 알아들으면 한 번 다시 묻기', async () => {
+  for (const ans of ['응 잠가', '응 잠가줘', '그래 잠가', '네 잠궈 주세요', '어 잠가']) {
+    const s = setup();
+    await s.say('잠가줘');
+    const r = await s.say(ans);
+    assert.equal(s.lockCalls.length, 1, ans);
+    assert.match(r.message, /잠글게/);
+  }
+  const s = setup();
+  await s.say('잠가줘');
+  assert.match((await s.say('음 글쎄')).message, /잠글까\?/);
+  assert.equal(s.api.getPending().kind, 'lockConfirm');
+  await s.say('응');
+  assert.equal(s.lockCalls.length, 1);
+  const s2 = setup();
+  await s2.say('잠가줘');
+  await s2.say('아니');
+  assert.equal(s2.lockCalls.length, 0);
+});
+
+test('#4·#12: "기억해 줄래?"·"잊어 줄래?"·"…줄 수 있어?"·"기억해죠"·"잊어죠"는 요청', async () => {
+  const mem = memFake();
+  const s = setup({ modules: { memory: mem } });
+  for (const [t, kind, content] of [['내 혈액형은 A형이야 기억해 줄래?', 'remember', '내 혈액형은 A형이야'], ['내 생일 3월 2일이야 기억해 줄 수 있어?', 'remember', '내 생일 3월 2일이야'], ['내 이름은 민수야 기억해죠', 'remember', '내 이름은 민수야'], ['고양이 이름 잊어 줄래?', 'forget', '고양이 이름'], ['혈액형 잊어 줄 수 있어?', 'forget', '혈액형'], ['매운 거 잊어죠', 'forget', '매운 거']]) {
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(mem.calls.at(-1).slice(0, 2), [kind, content], t);
+    s.api.tryHandle({ text: '취소', origin: 'user_chat' });
+  }
+  // 남의 말 전하기는 여전히 아님
+  assert.equal(s.api.parse('내 친구가 컴퓨터 잠가 달래'), null);
+  assert.equal(s.api.parse('친구가 비켜 달래'), null);
+});
+
+test('#12: "지금 몇시죠?", "오늘 며칠이죠?", "날짜 좀 알려줘", "클로드에서 해결하죠"', async () => {
+  const s = setup();
+  assert.match((await s.say('지금 몇시죠?')).message, /^지금은 오후 3시 25분이야/);
+  assert.match((await s.say('오늘 며칠이죠?')).message, /11월 11일/);
+  assert.match((await s.say('날짜 좀 알려줘')).message, /11월 11일/);
+  assert.equal(s.api.parse('클로드에서 해결하죠').intent, 'llm.solve');
+  assert.equal(s.api.parse('그거 좋죠'), null);
+  assert.equal(s.api.parse('내일 같이 가죠'), null);
+});
+
+test('#7·#8: 기대기 제목 되묻기 — 관계없는 말은 가로채지 않고, 앱 별칭으로 찾는다', async () => {
+  const wins = [
+    { hwnd: 1, title: 'Claude', rect: { x: 1400, y: 300, width: 800, height: 900 } },
+    { hwnd: 2, title: 'ChatGPT - Chrome', rect: { x: 400, y: 300, width: 590, height: 900 } },
+    { hwnd: 3, title: '홈 - 파일 탐색기', rect: { x: 1500, y: 1000, width: 500, height: 300 } },
+  ];
+  const w = makeWindowMod({ windows: wins });
+  const s = setup({ modules: { window: w } });
+  assert.match((await s.say('클로드 창에 기대 줘')).message, /"Claude" 창에 기댈게/);
+  assert.deepEqual(w.calls.pop(), ['leanOn', 1]);
+  assert.match((await s.say('지피티 창에 기대줘')).message, /ChatGPT/);
+  assert.deepEqual(w.calls.pop(), ['leanOn', 2]);
+  assert.match((await s.say('탐색기 창에 기대줘')).message, /파일 탐색기/);
+  // 되묻기 중 "1번 모니터로 다시 돌아와 줄래?" → 되묻기 접고 모니터 이동
+  const near = [
+    { hwnd: 4, title: '메모장 A', rect: { x: 700, y: 600, width: 400, height: 600 } },
+    { hwnd: 5, title: '메모장 B', rect: { x: 1300, y: 600, width: 400, height: 600 } },
+  ];
+  const w2 = makeWindowMod({ windows: near });
+  const s2 = setup({ modules: { window: w2 } });
+  assert.match((await s2.say('이 창에 기대줘')).message, /어느 창에 기댈까/);
+  const r = await s2.say('1번 모니터로 다시 돌아와 줄래?');
+  assert.doesNotMatch(r.message || '', /제목의 창을 못 찾았어/);
+  assert.deepEqual(w2.calls.pop(), ['goToDisplay', 0]);
+  // 관계없는 일반 문장도 가로채지 않음
+  await s2.say('이 창에 기대줘');
+  assert.equal((await s2.say('오늘 점심 뭐 먹지?')).handled, false);
+  // 짧은 제목 답은 그대로 처리
+  await s2.say('이 창에 기대줘');
+  await s2.say('메모장 B');
+  assert.deepEqual(w2.calls.pop(), ['leanOn', 5]);
+});
+
+test('#10·#16·#11: "저쪽/다른 모니터로 좀 가 볼래?"(2개면 묻지 않음), "메인 모니터로 와줘", "1번 모니터로 돌아와", "2번 모니터 가줘"', async () => {
+  for (const [t, cur, want] of [['저쪽 모니터로 좀 가 볼래?', 22, 0], ['다른 모니터로 좀 가 볼래?', 11, 1], ['메인 모니터로 와줘', 11, 1], ['1번 모니터로 돌아와', 22, 0], ['1번 모니터로 다시 돌아와 줄래?', 22, 0], ['2번 모니터 가줘', 11, 1]]) {
+    const w = makeWindowMod({ curDisplay: cur });
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls.pop(), ['goToDisplay', want], t);
+    assert.equal(s.api.getPending(), null, t);
+  }
+});
+
+test('#19: 이미 그 모니터에 있으면 "이미 있어"', async () => {
+  const w = makeWindowMod({ curDisplay: 22 });
+  const s = setup({ modules: { window: w } });
+  assert.match((await s.say('2번 모니터로 가줘')).message, /나 지금 2번 모니터에 있어/);
+  assert.equal(w.calls.length, 0);
+});
+
+test('#9: 앉을 곳 되묻기에 "밑으로 내려와서 좀 쉬어" → 바닥', async () => {
+  const w = seatWin([BEHIND]);
+  const s = setup({ modules: { window: w } });
+  await s.say('앉아 있어');
+  await s.say('밑으로 내려와서 좀 쉬어');
+  assert.deepEqual(w.calls, [['sitFloor']]);
+});
+
+test('#15·#20: 정리할 진짜 질문이 없으면 "어떤 질문을 정리할까?"(실패한 명령 문장을 복사하지 않음)', async () => {
+  const calls = [];
+  const handoff = {
+    open: async () => ({ ok: true }),
+    prepare: async (o) => { calls.push(['prepare', o.request]); return { ok: true }; },
+    run: async (o) => { calls.push(['run', o.request]); return { ok: true, copied: !!o.request, message: '열었어.' }; },
+  };
+  const s = setup({ modules: { llm: { handoff } } });
+  await s.say('그거 좀 해줘');
+  const r = await s.say('질문 정리해서 복사해줘');
+  assert.equal(r.message, '[동작:tilt] 어떤 질문을 정리할까? 물어볼 내용을 먼저 말해 줘.');
+  assert.equal(calls.length, 0);
+  await s.say('엑셀에서 중복된 행을 지우는 매크로를 어떻게 만들어야 할지 모르겠어');
+  await s.say('질문 정리해서 복사해줘');
+  assert.deepEqual(calls.pop(), ['prepare', '엑셀에서 중복된 행을 지우는 매크로를 어떻게 만들어야 할지 모르겠어']);
 });

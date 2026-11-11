@@ -46,8 +46,9 @@ class STT:
         raise RuntimeError(f"STT 모델을 불러오지 못했습니다: {last}")
 
     def set_names(self, names):
-        words = ["그만 말해", "잠깐만"] + [n for n in (names or []) if n]
-        self.hotwords = " ".join(dict.fromkeys(words))
+        # 이름은 hotwords에 넣지 않는다: 넣으면 Whisper가 받아쓰기에서 이름을 빼 버린다(재검증 02, 9/22 누락).
+        # 이름 오인식(희요리 등)은 text.name_forms 쪽에서 받는다. initial_prompt에 명령 예문도 넣지 않는다(환청).
+        self.hotwords = "그만 말해 잠깐만"
 
     def transcribe(self, audio: np.ndarray, fast: bool = False):
         """float32 16k mono → dict(text, avg_logprob, no_speech_prob, ms)."""
