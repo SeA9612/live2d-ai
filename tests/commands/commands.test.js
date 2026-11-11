@@ -1436,3 +1436,76 @@ test('PM-B R-03: 기능이 뭔지·어떻게 쓰는지 묻는 말은 명령이 �
     assert.equal(s.api.parse(t).intent, intent, t);
   }
 });
+
+// ───── PM-A 재검증 후 J1·J2·J3 ─────
+test('J1: 바닥에 앉아 있어도 "저 창 위에 올라가서 앉아줘"/"창 위에 앉아"는 창을 고른다', async () => {
+  for (const t of ['저 창 위에 올라가서 앉아줘', '창 위에 앉아', '창 위에 올라가서 앉아 볼래?']) {
+    const w = seatWin([BEHIND], 'sitFloor');
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls, [['sitOn', 8]], t);
+    assert.doesNotMatch(r.message, /바닥에 앉아 있을게/, t);
+  }
+  // 그냥 "앉아 있어"는 지금 자리 유지
+  const w = seatWin([BEHIND], 'sitFloor');
+  assert.match((await setup({ modules: { window: w } }).say('앉아 있어')).message, /응, 여기 바닥에 앉아 있을게/);
+  assert.equal(w.calls.length, 0);
+  // 앉을 만한 창이 없으면 이유를 말하고 바닥에 그대로
+  const w2 = seatWin([CLAUDE_MAX], 'sitFloor');
+  const r2 = await setup({ modules: { window: w2 } }).say('창 위에 앉아');
+  assert.match(r2.message, /올라가 앉을 만한 창이 안 보여/);
+  assert.equal(w2.calls.length, 0);
+  // 서 있을 때도 창 위를 분명히 말하면 묻지 않고 그 창
+  const w3 = seatWin([BEHIND], 'stand');
+  await setup({ modules: { window: w3 } }).say('창 위에 올라가서 앉아줘');
+  assert.deepEqual(w3.calls, [['sitOn', 8]]);
+});
+
+test('J2: 화면 대화는 정리할 질문·맥락에서 빼고, 정리 중 안내를 바로 보내며 결과는 alwaysDeliver', async () => {
+  const calls = [];
+  let ctxTurns = null;
+  const handoff = {
+    open: async () => ({ ok: true }),
+    prepare: async (o) => { calls.push(o.request); ctxTurns = o.recentTurns; return { ok: true, copied: true }; },
+  };
+  const s = setup({ modules: { llm: { handoff } } });
+  const ASK = '[동작:tilt] 어떤 질문을 정리할까? 물어볼 내용을 먼저 말해 줘.';
+  for (const t of ['화면에 뭐 있어?', '저거 봤어?', '방금 뭐였지?', '지금 화면에 뭐 나와?']) {
+    await s.say(t);
+    s.bus.emitEvent('chat.message', { role: 'assistant', text: '빨간 사과가 세 개 보여.', kind: 'reply' });
+    assert.equal((await s.say('질문 정리해서 복사해줘')).message, ASK, t);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(s.bus.of('app.notice').length, 0, '정리할 게 없으면 안내도 없음');
+  await s.say('파이썬으로 엑셀 파일 두 개 합치는 방법 알고 싶어');
+  const r = await s.say('질문 정리해서 복사해줘');
+  assert.deepEqual(calls, ['파이썬으로 엑셀 파일 두 개 합치는 방법 알고 싶어']);
+  assert.equal(s.bus.of('app.notice').at(-1).message, '질문 정리하는 중이야, 잠깐만!');
+  assert.equal(r.alwaysDeliver, true);
+  assert.ok(!ctxTurns.some((t) => /화면|사과|저거 봤어|방금 뭐였지/.test(t.text)), JSON.stringify(ctxTurns));
+  // 넘기기(run) 결과도 alwaysDeliver
+  handoff.run = async () => ({ ok: true, copied: true, message: '복사했어.' });
+  await s.say('파이썬으로 엑셀 파일 두 개 합치는 방법 알고 싶어');
+  assert.equal((await s.say('클로드에서 해결하자')).alwaysDeliver, true);
+});
+
+test('J3: 기대기 후보에서 최대화·전체화면 창 제외("Claude" 최대화, 게임 전체화면)', async () => {
+  const wins = [
+    { hwnd: 1, title: 'Claude', maximized: true, rect: { x: 0, y: 0, width: 2560, height: 1392 } },
+    { hwnd: 2, title: 'Game', rect: { x: 0, y: 0, width: 2560, height: 1440 } }, // 전체화면(최대화 표시 없음)
+    { hwnd: 3, title: '메모장', rect: { x: 1300, y: 600, width: 500, height: 700 } },
+  ];
+  const w = makeWindowMod({ windows: wins });
+  const s = setup({ modules: { window: w } });
+  await s.say('이 창에 기대줘');
+  assert.deepEqual(w.calls.pop(), ['leanOn', 3]);
+  await s.say('옆 창에 기대 줄래?');
+  assert.deepEqual(w.calls.pop(), ['leanOn', 3]);
+  const r = await s.say('클로드 창에 기대줘');
+  assert.match(r.message, /"Claude" 창은 화면을 꽉 채우고 있어서/);
+  assert.equal(w.calls.length, 0);
+  const w2 = makeWindowMod({ windows: wins.slice(0, 2) });
+  assert.match((await setup({ modules: { window: w2 } }).say('이 창에 기대줘')).message, /기댈 창이 근처에 없어/);
+  assert.equal(w2.calls.length, 0);
+});

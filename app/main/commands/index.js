@@ -25,6 +25,7 @@ function yesWith(c, verbRe) {
   if (!m) return false;
   return verbRe.test(c.slice(m[0].length));
 }
+const SCREEN_TALK_RE = /화면|저거\s*봤|이거\s*봤|방금\s*뭐였|뭐\s*나와|뭐가\s*보여|지금\s*뭐\s*보여/;
 const CONFIRM_WORD_RE = /^(?:응|어|네|예|아니|아니야|취소|음글쎄|글쎄|그래|좋아|ㅇㅇ|ㄴㄴ)$/;
 // 기억할 내용 뒤 군말 정리: "나 다음 주에 시험 있는데 그거 좀" → "나 다음 주에 시험 있어"(2회차 #7)
 function tidyMemory(t) {
@@ -113,7 +114,7 @@ function init(ctx, deps = {}) {
   // 명령·잡담·감탄·캐릭터/화면/기능에 대한 질문은 쓰지 않는다. 없으면 null → "어떤 질문을 정리할까?"
   const HANDOFF_WINDOW_MS = 60_000;
   const TASK_RE = /(?:어떻게|왜|방법|모르겠|안\s*돼|안되|오류|에러|버그|만들|짜\s*줘|짜야|코드|함수|스크립트|엑셀|수식|매크로|파이썬|자바|sql|번역|요약|작성|써야|추천|비교|계산|설치|설정하|고치|해결|공부|과제|숙제|계획|정리해야|알고\s*싶|궁금|뭐가\s*좋|뭘\s*써야|차이)/i;
-  const META_RE = /(?:^|\s)(?:너|넌|너는|니가|네가|히요리)(?:\s|$)|화면에|화면\s*속|기능\s*있|할\s*수\s*있어|할수있어|귀엽|귀여워|잘했|고마워|ㅋㅋ|ㅎㅎ|심심|배고|졸려|피곤|손가락|아파$/;
+  const META_RE = /(?:^|\s)(?:너|넌|너는|니가|네가|히요리)(?:\s|$)|화면|저거\s*봤|이거\s*봤|방금\s*뭐였|뭐\s*나와|뭐가\s*보여|뭐\s*보여|보이는\s*거|기능\s*있|할\s*수\s*있어|할수있어|귀엽|귀여워|잘했|고마워|ㅋㅋ|ㅎㅎ|심심|배고|졸려|피곤|손가락|아파$/;
   function handoffQuestion() {
     for (let i = recent.length - 1; i >= 0; i--) {
       const r = recent[i];
@@ -145,7 +146,8 @@ function init(ctx, deps = {}) {
       if (!t || !t.text) continue;
       if (t.kind === 'command') { skipReply = t.role === 'user'; continue; }
       if (t.role === 'user') {
-        let cmd = commandish(t.text) || CONFIRM_WORD_RE.test(String(t.text).replace(/[\s.,!?]+/g, ''));
+        // 명령·확인 대답·화면 대화(화면에 뭐 있어?, 저거 봤어?)와 바로 이은 답은 넘기기 맥락에서 뺀다(PM-A J2)
+        let cmd = commandish(t.text) || CONFIRM_WORD_RE.test(String(t.text).replace(/[\s.,!?]+/g, '')) || SCREEN_TALK_RE.test(t.text);
         if (!cmd) { try { cmd = !!parse(t.text, { names: names() }); } catch { cmd = false; } }
         skipReply = cmd;
         if (cmd) continue;
@@ -321,16 +323,24 @@ function init(ctx, deps = {}) {
       return ok(msg);
     },
 
-    'window.sit': async () => {
+    'window.sit': async (args = {}) => {
       const p = placement();
       if (!p || !p.sitOn) return notReady('앉기');
       // 이미 앉아 있으면 그대로 있는다("지금 거기에 앉아 있어" — 2026-11-11 입회 검증)
       const cur = placeState();
       if (cur && !cur.busy && cur.pose === 'sit' && cur.target != null) return ok('[동작:nod] 응, 여기 앉아 있을게.');
-      if (cur && !cur.busy && cur.pose === 'sitFloor') return ok('[동작:nod] 응, 여기 바닥에 앉아 있을게.');
+      // 바닥에 앉아 있어도 "창 위에 앉아"처럼 창을 분명히 말하면 창을 고른다(PM-A J1)
+      if (cur && !cur.busy && cur.pose === 'sitFloor' && !args.onWindow) return ok('[동작:nod] 응, 여기 바닥에 앉아 있을게.');
       const wins = listWindows();
       if (!wins) return notReady('창 찾기');
       const me = charRect();
+      if (args.onWindow && p.sitFloor) {
+        const seat = seatCandidates(wins);
+        const target = seat.near || seat.behind;
+        if (target) return sitOnOrFloor(p, target);
+        if (cur && cur.pose === 'sitFloor') return ok('[동작:tilt] 올라가 앉을 만한 창이 안 보여. 그냥 여기 바닥에 앉아 있을게.');
+        return relay(p.sitFloor(), '[동작:tilt] 올라가 앉을 만한 창이 안 보여. 대신 여기 바닥에 앉을게.');
+      }
       if (!p.sitFloor) {
         // 바닥 앉기가 없는 창 모듈(이전 방식): 아래 창 → 가까운 창
         const target = pickSeat(wins, me);
@@ -372,10 +382,17 @@ function init(ctx, deps = {}) {
     'window.lean': async (args) => {
       const p = placement();
       if (!p || !p.leanOn) return notReady('기대기');
-      const wins = listWindows();
-      if (!wins) return notReady('창 찾기');
-      if (!wins.length) return bad('기댈 창이 안 보여.');
-      if (args.title) return leanByTitle(args.title, wins);
+      const all = listWindows();
+      if (!all) return notReady('창 찾기');
+      if (!all.length) return bad('기댈 창이 안 보여.');
+      if (args.title) {
+        const hits = titleHits(args.title, all);
+        if (hits.length && hits.every(fillsScreen)) return bad(`"${shortTitle(hits[0].title)}" 창은 화면을 꽉 채우고 있어서 옆에 기댈 자리가 없어.`);
+        return leanByTitle(args.title, all.filter((w) => !fillsScreen(w)));
+      }
+      // 최대화·전체화면 창은 옆면이 화면 가장자리라 기댈 수 없다(PM-A J3)
+      const wins = all.filter((w) => !fillsScreen(w));
+      if (!wins.length) return bad('기댈 창이 근처에 없어. 기댈 창 옆으로 데려다 줄래?');
       const me = charRect();
       const near = me ? wins.filter((w) => isNextTo(w.rect, me)) : [];
       let target = null;
@@ -521,8 +538,8 @@ function init(ctx, deps = {}) {
         } catch (err) { return bad(`${args.name}로 넘기지 못했어. (${err.message})`); }
         if (!r) return bad(`${args.name}로 넘기지 못했어.`);
         const msg = String(r.message || '').trim() || (r.ok ? `${args.name} 열었어.` : `${args.name}를 열지 못했어.`);
-        if (r.ok === false) return bad(msg);
-        return ok(`${r.copied ? '[감정:joy]' : '[감정:worry]'} ${msg}`);
+        if (r.ok === false) return { ...bad(msg), alwaysDeliver: true };
+        return { ...ok(`${r.copied ? '[감정:joy]' : '[감정:worry]'} ${msg}`), alwaysDeliver: true };
       }
       let copied = false;
       let copyErr = null;
@@ -545,9 +562,11 @@ function init(ctx, deps = {}) {
       if (!h || !h.prepare) return notReady('질문 정리·복사');
       const request = handoffQuestion();
       if (!request) return ok('[동작:tilt] 어떤 질문을 정리할까? 물어볼 내용을 먼저 말해 줘.');
+      // 정리에 몇 초 걸리므로 바로 알린다. 최종 결과는 그사이 사용자가 말했어도 전달(alwaysDeliver)
+      bus.emitEvent('app.notice', { area: 'commands', kind: 'handoff', message: '질문 정리하는 중이야, 잠깐만!' });
       const pr = await h.prepare({ request, recentTurns: await recentTurns(), target: settings.get('llm.handoffTarget') });
-      if (pr && (pr.ok === false || pr.copied === false)) return bad(`복사하지 못했어. ${pr.message || ''}`.trim());
-      return ok('[동작:nod] 질문이랑 맥락을 정리해서 클립보드에 복사했어. 원하는 곳에 붙여넣어 줘.');
+      if (pr && (pr.ok === false || pr.copied === false)) return { ...bad(`복사하지 못했어. ${pr.message || ''}`.trim()), alwaysDeliver: true };
+      return { ...ok('[동작:nod] 질문이랑 맥락을 정리해서 클립보드에 복사했어. 원하는 곳에 붙여넣어 줘.'), alwaysDeliver: true };
     },
 
     'ui.settings': async () => openPage('general', '[동작:nod] 설정 열었어.', '설정 화면'),
@@ -822,6 +841,16 @@ function init(ctx, deps = {}) {
     return vOverlap && nearEdge;
   }
 
+  function fillsScreen(w) {
+    if (!w || !w.rect) return false;
+    if (w.maximized) return true;
+    const ds = displays() || [];
+    return ds.some((d) => {
+      for (const q of [d.workArea, d.bounds]) if (q && geo.coversMonitor(w.rect, q, 2)) return true;
+      return false;
+    });
+  }
+
   const LEAN_REACH_DIP = 700;
   function nearestLeanable(wins, me) {
     if (!me) return null;
@@ -994,6 +1023,7 @@ function init(ctx, deps = {}) {
   function done(r) {
     const out = r.message ? { handled: true, ok: r.ok, message: r.message } : { handled: true, ok: r.ok };
     if (r.noSave) out.noSave = true; // 기억에 남기지 않을 답변(예: 잊어줘 확인)
+    if (r.alwaysDeliver) out.alwaysDeliver = true; // 오래 걸린 결과: 그사이 사용자가 말해도 전달(대화 조율)
     return out;
   }
 

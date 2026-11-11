@@ -272,7 +272,11 @@ function init(ctx) {
         setState('working', turnId);
         const r = await commands.tryHandle({ text, origin, turnId });
         if (r && r.handled) {
-          if (bus.isStale(turnId)) return;
+          if (bus.isStale(turnId)) {
+            // 오래 걸린 명령(질문 정리·복사 등)의 결과는 그사이 다른 말을 했어도 알려 준다(J2).
+            if (r.alwaysDeliver && r.message) deliverSystemReply(r.message);
+            return;
+          }
           // 잊어줘 확인처럼 잊은 내용을 담은 답변은 기억에 남기지 않는다.
           if (r.message) deliver(turnId, r.message, { source, kind: 'command', save: !r.noSave });
           else finishTurn(turnId);

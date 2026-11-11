@@ -435,3 +435,22 @@ test('R-02: 대화 중 판정으로만 받은 원거리 음성은 AI 동작을 �
   bus.removeAllListeners();
   void ctx;
 });
+
+test('J2: 오래 걸린 명령 결과(alwaysDeliver)는 그사이 다른 말을 해도 알려 준다', async () => {
+  let release;
+  const ctx = makeCtx({
+    commands: {
+      tryHandle: async ({ text }) => (text.includes('복사') ? new Promise((r) => { release = r; }) : { handled: false }),
+    },
+    llm: { chat: async () => ({ text: '응' }) },
+  });
+  const seen = record(['reply.text']);
+  const p = ctx.modules.conversation.handleUserInput('질문 정리해서 복사해줘', 'chat');
+  await tick(5);
+  await ctx.modules.conversation.handleUserInput('오늘 날씨 어때', 'chat');
+  release({ handled: true, message: '질문 정리해서 복사했어.', alwaysDeliver: true, noSave: true });
+  await p;
+  await tick(20);
+  assert.ok(seen.some((e) => e.text === '질문 정리해서 복사했어.'));
+  bus.removeAllListeners();
+});
