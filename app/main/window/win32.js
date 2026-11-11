@@ -147,6 +147,13 @@ function sendToBottom(hwnd) {
   return !!api.f.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
 }
 
+// 맨 위(HWND_TOPMOST) 표시가 빠졌으면 다시 붙인다. 활성화·이동하지 않는다. 다시 붙였으면 true.
+function ensureTopmost(hwnd) {
+  if (!available() || !hwnd) return false;
+  if ((exStyle(hwnd) & 0x8) !== 0) return false;
+  return !!api.f.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+}
+
 function isLeftButtonDown() {
   if (!available()) return null;
   return (api.f.GetAsyncKeyState(0x01) & 0x8000) !== 0;
@@ -161,5 +168,5 @@ function hwndFromBuffer(buf) {
 module.exports = {
   load, available, className, windowText, windowRect, frameRect, isCloaked, processId,
   isWindow, isVisible, isIconic, isZoomed, style, foreground, exStyle, owner, monitorOf, monitors, enumWindows,
-  sendToBottom, isLeftButtonDown, hwndFromBuffer,
+  sendToBottom, ensureTopmost, isLeftButtonDown, hwndFromBuffer,
 };

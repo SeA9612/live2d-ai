@@ -138,6 +138,13 @@ function init(ctx) {
     emitState();
   }
 
+  // "항상 위"가 켜져 있는데 Windows에서 맨 위 표시가 빠지면(다른 창 뒤로 가려짐) 다시 맨 위로 올린다.
+  const topmostTimer = setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible() || !settings.get('window.alwaysOnTop')) return;
+    if (win32.ensureTopmost(hwnd)) console.log('[window] 맨 위 표시가 빠져 다시 올렸습니다');
+  }, 2000);
+  win.on('closed', () => clearInterval(topmostTimer));
+
   // emitState가 시작 직후(전체화면 감지)에도 불릴 수 있어 먼저 선언한다.
   let stateTimer = null;
 
