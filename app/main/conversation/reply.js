@@ -38,8 +38,11 @@ const SAFE_ACTIONS = {
 
 function parseAction(raw) {
   let action = null;
-  const text = String(raw || '').replace(ACTION_RE, (_m, name, value) => {
-    if (!action && SAFE_ACTIONS[name]) {
+  const src = String(raw || '');
+  // 실행 태그는 답변 맨 앞(다른 태그들과 함께)에 있을 때만 인정한다. 본문 중간의 태그는 인용일 수 있다.
+  const lead = (src.match(/^(?:\s*\[[^\]\n]{1,60}\]\s*)+/) || [''])[0];
+  const text = src.replace(ACTION_RE, (m, name, value, offset) => {
+    if (!action && offset < lead.length && SAFE_ACTIONS[name]) {
       const args = SAFE_ACTIONS[name](value);
       if (args) action = { intent: name, args };
     }

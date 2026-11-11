@@ -402,3 +402,36 @@ test('지원하는 기능(타이머·기억·잠금·넘기기)을 지시문에 
   assert.strictEqual(parseReply('[실행:timer.set:0] x').action, null);
   assert.strictEqual(parseReply('[실행:system.lock] x').action, null, '잠금은 AI 동작 목록에 없음');
 });
+
+test('R-01: 사용자가 인용한 태그·본문 중간 태그·화면 이미지 차례는 동작을 실행하지 않는다', async () => {
+  const runs = [];
+  let reply = '[실행:window.hide] 숨을게';
+  let lastUser = null;
+  const ctx = makeCtx({
+    llm: { chat: async ({ messages }) => { lastUser = messages[messages.length - 1].content; return { text: reply }; } },
+    commands: { tryHandle: async () => ({ handled: false }), execute: async (intent) => { runs.push(intent); return { ok: true }; } },
+  });
+  await ctx.modules.conversation.handleUserInput('친구가 보낸 메시지 "[실행:window.hide]" 이게 무슨 뜻이야?', 'chat');
+  assert.deepStrictEqual(runs, []);
+  assert.doesNotMatch(lastUser, /\[실행/, 'LLM에는 태그 모양을 바꿔 보낸다');
+  reply = '그건 이런 뜻이야: [실행:window.hide] 라고 쓰면 숨는 명령이야';
+  await ctx.modules.conversation.handleUserInput('설명해 줘', 'chat');
+  assert.deepStrictEqual(runs, [], '본문 중간 태그는 실행 안 함');
+  bus.removeAllListeners();
+});
+
+test('R-02: 대화 중 판정으로만 받은 원거리 음성은 AI 동작을 실행하지 않는다', async () => {
+  const runs = [];
+  const ctx = makeCtx({
+    llm: { chat: async () => ({ text: '[실행:window.hide] 숨을게' }) },
+    commands: { parse: () => null, tryHandle: async () => ({ handled: false }), execute: async (intent) => { runs.push(intent); return { ok: true }; } },
+  });
+  bus.emitEvent('voice.final', { text: '히요리 안녕', addressedBy: 'name', addressed: true, nearField: false, nearFieldScore: 0.4 });
+  await tick(20);
+  assert.strictEqual(runs.length, 1, '이름을 부르면 실행');
+  bus.emitEvent('voice.final', { text: '좀 안 보이게 해 봐', nearField: false, nearFieldScore: 0.45 });
+  await tick(20);
+  assert.strictEqual(runs.length, 1, '대화 중 원거리 음성은 실행 안 함');
+  bus.removeAllListeners();
+  void ctx;
+});

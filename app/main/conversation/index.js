@@ -4,6 +4,10 @@
 const { parseReply, toSpeech, TAG_GUIDE, ACTION_GUIDE } = require('./reply');
 
 const LLM_TIMEOUT_MS = 60_000;
+// 사용자 글·과거 대화 속 태그 모양: [실행:…] [감정:…] [동작:…] (R-01 주입 방지)
+const TAG_LIKE = /\[\s*(실행|action|감정|동작|emotion|gesture)\s*[:：]/i;
+const TAG_LIKE_G = /\[(\s*(?:실행|action|감정|동작|emotion|gesture)\s*[:：])/gi;
+function defuseTags(s) { return String(s || '').replace(TAG_LIKE_G, '($1'); }
 // "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문.
 // 화면을 가리키는 표현일 때만 화면을 붙인다(G2: "그거 맛있겠다", "보이스피싱" 같은 문장은 제외).
 // F4: "화면"이라는 말만으로는 붙이지 않고, 화면에 대해 묻거나 보라고 할 때만 붙인다.
@@ -211,7 +215,7 @@ function init(ctx) {
     if (!memory || !memory.getContext) return [];
     try {
       const c = await memory.getContext({ query: '', maxChars: 3000 });
-      return (c.recentTurns || []).slice(-12).map((t) => ({ role: t.role, content: t.text }));
+      return (c.recentTurns || []).slice(-12).map((t) => ({ role: t.role, content: t.role === 'user' ? defuseTags(t.text) : t.text }));
     } catch { return []; }
   }
 
@@ -245,9 +249,14 @@ function init(ctx) {
   }
 
   // 사용자 입력 처리. origin: 'user_chat' | 'user_voice'
-  async function handleUserInput(text, source) {
+  // opts.allowActions: AI가 고른 동작을 실행해도 되는지(원거리·대화 중 판정으로 받은 음성은 false, R-02)
+  async function handleUserInput(text, source, opts = {}) {
     text = String(text || '').trim();
     if (!text) return;
+    // R-01: 사용자 글(인용한 메시지 포함)에 동작 태그 모양이 있으면 이번 차례는 동작을 실행하지 않고,
+    // LLM에는 태그로 읽히지 않게 괄호를 바꿔 보낸다.
+    const hadTagLike = TAG_LIKE.test(text);
+    const allowActions = opts.allowActions !== false && !hadTagLike;
     lastUserAt = Date.now();
     cancelInflight('new-input');
     const turnId = bus.newTurn();
@@ -286,12 +295,14 @@ function init(ctx) {
         try { images = await screen.captureForQuestion({ question: text }); } catch { images = undefined; }
         if (bus.isStale(turnId)) return;
       }
-      const raw = await askLLM(turnId, { userText: text, images: images && images.length ? images : undefined });
+      const withImages = Boolean(images && images.length);
+      const raw = await askLLM(turnId, { userText: defuseTags(text), images: withImages ? images : undefined });
       if (bus.isStale(turnId)) return;
       // 사용자가 직접 부탁한 안전한 동작이면 실제로 실행한다(명령 문장과 정확히 맞지 않아도).
+      // 화면 이미지를 보낸 차례는 화면 속 글자가 태그로 흘러들 수 있으므로 실행하지 않는다(R-01).
       const { action } = parseReply(raw);
       const commands = mods().commands;
-      if (action && commands && commands.execute) {
+      if (action && allowActions && !withImages && commands && commands.execute) {
         setState('working', turnId);
         let r = null;
         try { r = await commands.execute(action.intent, action.args, { origin, turnId, text, viaLLM: true }); } catch (err) { r = { ok: false, message: `[감정:regret] 그건 못 했어. (${err.message})` }; }
@@ -390,7 +401,8 @@ function init(ctx) {
       if (!inflight && !speaking) setState('idle');
       return;
     }
-    handleUserInput(ev.text, 'voice');
+    // R-02: 이름을 불렀거나 가까이서 또렷하게 말한 경우에만 AI가 고른 동작을 실행한다.
+    handleUserInput(ev.text, 'voice', { allowActions: why !== 'engaged' });
   });
 
   // 사용자가 말하기 시작하면 '듣는 중' (답하는 중·생각 중에는 바꾸지 않는다)
