@@ -556,9 +556,9 @@ test('앉기: 캐릭터 아래 창이 없으면 바닥에 앉는다(sitFloor), �
     const s = setup({ modules: { window: w } });
     const r = await s.say('앉아 있어');
     assert.deepEqual(w.calls.pop(), ['sitFloor']);
-    assert.match(r.message, /바닥에 앉아 있을게/);
+    assert.match(r.message, /바닥에 앉을게/);
   }
-  const w2 = makeWindowMod({ windows: [{ hwnd: 7, title: '메모장', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  const w2 = makeWindowMod({ windows: [{ hwnd: 7, title: '메모장', rect: { x: 900, y: 1265, width: 800, height: 120 } }] });
   w2.placement.sitFloor = () => { throw new Error('부르면 안 됨'); };
   const s2 = setup({ modules: { window: w2 } });
   await s2.say('앉아 있어');
@@ -619,7 +619,7 @@ test('크기 왕복: 작아져 → 커져, 커져 → 작아져가 원래 크기
 
 // ───── 2026-11-11 사용자 입회 검증 C절(실제 음성 인식 문장 그대로) ─────
 function liveWin({ pose = 'stand', target = null, windows } = {}) {
-  const w = makeWindowMod({ windows: windows || [{ hwnd: 7, title: '홈 - 파일 탐색기', rect: { x: 900, y: 300, width: 800, height: 600 } }] });
+  const w = makeWindowMod({ windows: windows || [{ hwnd: 7, title: '홈 - 파일 탐색기', rect: { x: 900, y: 1265, width: 800, height: 120 } }] });
   const st = { pose, target, busy: false };
   w.placement.getState = () => ({ ...st });
   w.placement.sitOn = (h) => { w.calls.push(['sitOn', h]); st.pose = 'sit'; st.target = h; return Promise.resolve({ ok: true }); };
@@ -696,4 +696,110 @@ test('입회 C: Whisper의 "죠" 어미 — "이 창에 기대죠", "이 창에 
   for (const t of ['앉아 있죠?', '그렇죠?', '맞죠', '좋죠', '바닥에 앉아 있어?']) assert.equal(s.api.parse(t), null, t);
   // 원래 '져'로 끝나는 명령은 그대로
   assert.deepEqual(s.api.parse('조금 작아져').args, { dir: 'down' });
+});
+
+// ───── 2026-11-11 사용자 결정: "앉아 있어" 자리 고르기 ─────
+// 캐릭터 bounds {x:1000,y:600,400x700} → 발 (1200, 1279). 화면 22 작업 영역 0,0,2560x1392
+function seatWin(windows, pose = 'stand') {
+  const w = makeWindowMod({ windows });
+  const st = { pose, target: null, busy: false };
+  w.placement.getState = () => ({ ...st });
+  w.placement.sitOn = (h) => { w.calls.push(['sitOn', h]); st.pose = 'sit'; st.target = h; return Promise.resolve({ ok: true }); };
+  w.placement.sitFloor = () => { w.calls.push(['sitFloor']); st.pose = 'sitFloor'; return Promise.resolve({ ok: true }); };
+  return w;
+}
+const CLAUDE_MAX = { hwnd: 3, title: 'Claude', maximized: true, rect: { x: 0, y: 0, width: 2560, height: 1392 } };
+const BEHIND = { hwnd: 8, title: '홈 - 파일 탐색기', rect: { x: 800, y: 500, width: 900, height: 820 } };
+
+test('앉기(a): 위 가장자리가 발 높이(±40) 근처인 창 → 묻지 않고 바로 앉기', async () => {
+  const w = seatWin([{ hwnd: 7, title: '메모장', rect: { x: 900, y: 1250, width: 800, height: 140 } }, CLAUDE_MAX]);
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('앉아 있어');
+  assert.deepEqual(w.calls, [['sitOn', 7]]);
+  assert.match(r.message, /메모장/);
+});
+
+test('앉기(c): 최대화 창(Claude) 앞 바닥에 서 있으면 묻지 않고 바로 바닥, "앉아잇어" 오타도', async () => {
+  for (const t of ['앉아 있어', '앉아잇어', '앉아잇어요']) {
+    const w = seatWin([CLAUDE_MAX]);
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(w.calls, [['sitFloor']], t);
+    assert.match(r.message, /여기 바닥에 앉을게/);
+    assert.doesNotMatch(r.message, /앉을 자리가 없어요/);
+  }
+  // 최대화 표시가 없어도 작업 영역을 꽉 채운 창은 같은 취급
+  const w = seatWin([{ ...CLAUDE_MAX, maximized: false }]);
+  await setup({ modules: { window: w } }).say('앉아 있어');
+  assert.deepEqual(w.calls, [['sitFloor']]);
+  // 최소화·가려진 창, 창 없음도 바닥
+  const w2 = seatWin([{ ...BEHIND, cloaked: true }, { hwnd: 9, title: 'x', minimized: true, rect: null }]);
+  await setup({ modules: { window: w2 } }).say('앉아 있어');
+  assert.deepEqual(w2.calls, [['sitFloor']]);
+});
+
+test('앉기(b): 앞에 서 있는 앉을 수 있는 창 → 바닥/창 묻기 → 답에 따라', async () => {
+  for (const [ans, want] of [['바닥', ['sitFloor']], ['그냥 여기', ['sitFloor']], ['거기', ['sitFloor']], ['창 위에', ['sitOn', 8]], ['위에 올라가', ['sitOn', 8]], ['창 위에 앉아', ['sitOn', 8]], ['바닥에 앉아', ['sitFloor']]]) {
+    const w = seatWin([BEHIND, CLAUDE_MAX]);
+    const s = setup({ modules: { window: w } });
+    const q = await s.say('앉아 있어');
+    assert.equal(q.message, '[동작:tilt] 바닥에 앉을까, 이 창("홈 - 파일 탐색기") 위에 앉을까?');
+    assert.equal(w.calls.length, 0);
+    assert.equal(s.api.getPending().kind, 'sitWhere');
+    await s.say(ans);
+    assert.deepEqual(w.calls, [want], ans);
+    assert.equal(s.api.getPending(), null);
+  }
+});
+
+test('앉기(b) 되묻기 규칙: 취소, 한 번만 다시 묻기, 다른 명령은 접고 처리, 60초 만료', async () => {
+  const mk = () => { const w = seatWin([BEHIND]); return { w, s: setup({ modules: { window: w } }) }; };
+  let { w, s } = mk();
+  await s.say('앉아 있어');
+  assert.match((await s.say('취소')).message, /그대로 있을게/);
+  assert.equal(w.calls.length, 0);
+  ({ w, s } = mk());
+  await s.say('앉아 있어');
+  assert.match((await s.say('음 글쎄')).message, /"바닥" 아니면 "창 위"/);
+  assert.equal(s.api.getPending().kind, 'sitWhere');
+  assert.equal((await s.say('음 글쎄')).handled, false, '두 번째는 접고 일반 대화로');
+  assert.equal(s.api.getPending(), null);
+  ({ w, s } = mk());
+  await s.say('앉아 있어');
+  await s.say('조금 작아져');
+  assert.deepEqual(w.calls, [['setScale', 0.85]]);
+  ({ w, s } = mk());
+  await s.say('앉아 있어');
+  s.clock.advance(61_000);
+  assert.equal((await s.say('바닥')).handled, false);
+  assert.equal(w.calls.length, 0);
+});
+
+test('앉기(b)는 바닥에 있을 때만 묻는다, 창 위로 못 올라가면 이유 + 바닥', async () => {
+  // 이미 창 위에 앉아 있으면 그대로(앞 시험), 걷는 중이면 바로 바닥
+  const w = seatWin([BEHIND], 'walk');
+  await setup({ modules: { window: w } }).say('앉아 있어');
+  assert.deepEqual(w.calls, [['sitFloor']]);
+  // 고른 창에 못 앉으면 이유를 말하고 바닥
+  const w2 = seatWin([BEHIND]);
+  w2.placement.sitOn = (h) => { w2.calls.push(['sitOn', h]); return Promise.resolve({ ok: false, message: '그 창 위에는 앉을 자리가 없어요' }); };
+  const s2 = setup({ modules: { window: w2 } });
+  await s2.say('앉아 있어');
+  const r = await s2.say('창 위');
+  assert.deepEqual(w2.calls, [['sitOn', 8], ['sitFloor']]);
+  assert.equal(r.ok, true);
+  assert.match(r.message, /그 창 위에는 앉을 자리가 없어\. 대신 여기 바닥에 앉을게/);
+  // 머리가 화면 위로 너무 잘리는 창(위 가장자리가 화면 맨 위 근처)은 후보가 아니다 → 바로 바닥
+  const w3 = seatWin([{ hwnd: 6, title: '높은 창', rect: { x: 800, y: 40, width: 900, height: 1300 } }]);
+  await setup({ modules: { window: w3 } }).say('앉아 있어');
+  assert.deepEqual(w3.calls, [['sitFloor']]);
+});
+
+test('LLM 동작 경로(execute window.sit)도 같은 규칙', async () => {
+  const w = seatWin([CLAUDE_MAX]);
+  const s = setup({ modules: { window: w } });
+  const r = await s.api.execute('window.sit', {}, { origin: 'llm_action' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(w.calls, [['sitFloor']]);
 });

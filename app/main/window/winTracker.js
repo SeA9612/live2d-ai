@@ -44,6 +44,7 @@ function createTracker({ bus, screen, ownPid = process.pid, intervalMs = 66 }) {
       visible: win32.isVisible(hwnd),
       cloaked: win32.isCloaked(hwnd),
       minimized,
+      maximized: !minimized && win32.isZoomed(hwnd), // 최대화 창은 위에 앉을 자리가 없다(명령 팀 앉기 판단)
       physRect: phys,
       rect: minimized ? null : toDip(phys),
       z,

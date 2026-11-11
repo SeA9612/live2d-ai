@@ -68,6 +68,8 @@ function normalize(text, { names = [] } = {}) {
   while (tokens.length > 1 && (LEAD_FILLERS.has(tokens[0]) || nameForms.has(tokens[0]))) tokens.shift();
   // 마지막에 붙은 부름말("숨어줘 히요리야")
   while (tokens.length > 1 && nameForms.has(tokens[tokens.length - 1])) tokens.pop();
+  // 흔한 오타·음성 인식 표기: '잇어'→'있어'("앉아잇어")
+  tokens = tokens.map((t) => t.replace(/잇(어요|어|을래|을게)/g, '있$1'));
   const compactAll = tokens.join('');
   const softened = tokens.filter((t) => !SOFT_TOKENS.has(t));
   const core = (softened.length ? softened : tokens).join('').replace(/^좀(?=.)/, '');

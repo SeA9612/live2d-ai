@@ -249,15 +249,23 @@ function init(ctx, deps = {}) {
       const wins = listWindows();
       if (!wins) return notReady('창 찾기');
       const me = charRect();
-      const target = pickSeat(wins, me);
-      if (!target) {
-        // 캐릭터 아래에 창이 없으면 바닥(작업 표시줄 위)에 앉는다
-        if (p.sitFloor) return relay(p.sitFloor(), '[동작:nod] 여기 바닥에 앉아 있을게.');
-        return bad('앉을 수 있는 창이 안 보여. 창이 하나 열려 있으면 그 위에 앉을 수 있어.');
+      if (!p.sitFloor) {
+        // 바닥 앉기가 없는 창 모듈(이전 방식): 아래 창 → 가까운 창
+        const target = pickSeat(wins, me);
+        if (!target) return bad('앉을 수 있는 창이 안 보여. 창이 하나 열려 있으면 그 위에 앉을 수 있어.');
+        const r = await p.sitOn(target.hwnd);
+        if (r && r.ok === false) return bad(r.message || '앉지 못했어.');
+        return ok(`[동작:nod] "${shortTitle(target.title)}" 창 위에 앉아 있을게.`);
       }
-      const r = await p.sitOn(target.hwnd);
-      if (r && r.ok === false) return bad(r.message || '앉지 못했어.');
-      return ok(`[동작:nod] "${shortTitle(target.title)}" 창 위에 앉아 있을게.`);
+      // 2026-11-11 사용자 결정(입회 검증): (a) 발 바로 앞 높이에 위 가장자리가 있는 창 → 바로 앉기
+      // (b) 캐릭터가 앞에 서 있는, 위에 앉을 수 있는 창 → 바닥/창 중 묻기  (c) 그 밖(최대화 창 등) → 바로 바닥
+      const seat = seatCandidates(wins);
+      if (seat.near) return sitOnOrFloor(p, seat.near);
+      if (seat.behind && (!cur || cur.pose === 'stand' || cur.pose === 'sitFloor')) {
+        setPending('sitWhere', { hwnd: seat.behind.hwnd, title: seat.behind.title });
+        return ok(`[동작:tilt] 바닥에 앉을까, 이 창("${shortTitle(seat.behind.title)}") 위에 앉을까?`);
+      }
+      return relay(p.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
     },
 
     // "바닥으로 내려와", "내려와", "바닥에 앉아 있어": 창 위에 있었으면 내려와서 바닥(작업 표시줄 위)에 앉는다
@@ -516,6 +524,47 @@ function init(ctx, deps = {}) {
     return [...wins].sort((a, b) => dist(a) - dist(b))[0];
   }
 
+  // 앉을 창 후보. 캐릭터 발 위치(state().anchors.feet, 없으면 창 아래 97%) 기준.
+  const NEAR_DIP = 40;
+  function seatCandidates(wins) {
+    const w = winMod();
+    let st = null;
+    try { st = w && w.state ? w.state() : null; } catch { st = null; }
+    const b = st && st.bounds;
+    if (!b) return {};
+    const a = (st && st.anchors) || {};
+    const fx = b.x + (a.feet ? a.feet.x : b.width / 2);
+    const fy = b.y + (a.feet ? a.feet.y : b.height * 0.97);
+    const seatY = a.seat ? a.seat.y : b.height * 0.62;
+    const ds = displays() || [];
+    const usable = (x) => x && x.rect && !x.minimized && !x.cloaked && x.visible !== false;
+    const covers = (r) => r.x <= fx && fx <= r.x + r.width;
+    const sorted = wins.filter(usable).filter((x) => covers(x.rect)).sort((p, q) => (p.z || 0) - (q.z || 0));
+    const sittable = (x) => {
+      if (x.maximized) return false;
+      const r = x.rect;
+      const d = ds.find((k) => { const q = k.bounds || k.workArea; return q && fx >= q.x && fx < q.x + q.width && r.y >= q.y && r.y < q.y + q.height; });
+      if (!d) return false; // 위 가장자리가 화면 밖
+      const wa = d.workArea || d.bounds;
+      if (r.width >= wa.width - 2 && r.height >= wa.height - 2) return false; // 화면을 꽉 채운 창
+      const top = (d.bounds || wa).y;
+      return r.y - seatY >= top - b.height * 0.25; // 앉았을 때 머리가 너무 잘리지 않을 것(창 팀 _sitPos와 같은 기준)
+    };
+    const near = sorted.find((x) => Math.abs(x.rect.y - fy) <= NEAR_DIP && sittable(x)) || null;
+    const behind = sorted.find((x) => x.rect.y < fy - NEAR_DIP && x.rect.y + x.rect.height >= fy - NEAR_DIP && sittable(x)) || null;
+    return { near, behind };
+  }
+
+  // 창 위에 앉되, 못 앉으면 이유를 짧게 말하고 바닥에 앉는다(막다른 답 금지)
+  async function sitOnOrFloor(p, target) {
+    const r = await p.sitOn(target.hwnd);
+    if (!r || r.ok !== false) return ok(`[동작:nod] "${shortTitle(target.title)}" 창 위에 앉아 있을게.`);
+    const why = r.message || '앉지 못했어';
+    const f = await p.sitFloor();
+    if (f && f.ok === false) return bad(`${why}. 바닥에도 앉지 못했어.`);
+    return ok(`[동작:nod] ${why.replace(/요$/, '')}. 대신 여기 바닥에 앉을게.`);
+  }
+
   function placeState() {
     const p = placement();
     try { return p && p.getState ? p.getState() : null; } catch { return null; }
@@ -598,6 +647,20 @@ function init(ctx, deps = {}) {
       let r;
       try { r = await mem.forget(query, { confirm: true, ids }); } catch (err) { return bad(`잊지 못했어. (${err.message})`); }
       return forgetReply(r, query);
+    }
+    if (p.kind === 'sitWhere') {
+      const pl = placement();
+      if (!pl) return notReady('앉기');
+      if (CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 그대로 있을게.');
+      if (c.length <= 24) {
+        if (/바닥/.test(c)) return relay(pl.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
+        if (/창|위|올라/.test(c)) return sitOnOrFloor(pl, { hwnd: p.data.hwnd, title: p.data.title });
+        if (/여기|거기|그냥/.test(c)) return relay(pl.sitFloor(), '[동작:nod] 여기 바닥에 앉을게.');
+      }
+      // 다른 명령이면 접고 그 명령을 처리. 알아듣지 못하면 한 번만 다시 묻는다(Q-01과 같은 규칙)
+      if (parsed || p.data.reasked) return null;
+      setPending('sitWhere', { ...p.data, reasked: true });
+      return ok('[동작:tilt] "바닥" 아니면 "창 위" 중에 말해 줘. 다른 이야기를 하면 그대로 있을게.');
     }
     if (p.kind === 'lockConfirm') {
       if (YES_RE.test(c) || (parsed && parsed.intent === 'system.lock')) return EXEC['system.lock']();
