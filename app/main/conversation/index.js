@@ -6,8 +6,8 @@ const { parseReply, toSpeech, TAG_GUIDE, ACTION_GUIDE } = require('./reply');
 const LLM_TIMEOUT_MS = 60_000;
 // 사용자 글·과거 대화 속 태그 모양: [실행:…] [감정:…] [동작:…] (R-01 주입 방지)
 const TAG_LIKE = /\[\s*(실행|action|감정|동작|emotion|gesture)\s*[:：]/i;
-const TAG_LIKE_G = /\[(\s*(?:실행|action|감정|동작|emotion|gesture)\s*[:：])/gi;
-function defuseTags(s) { return String(s || '').replace(TAG_LIKE_G, '($1'); }
+const TAG_LIKE_G = /\[(\s*(?:실행|action|감정|동작|emotion|gesture)\s*[:：][^\]\n]*)\]?/gi;
+function defuseTags(s) { return String(s || '').replace(TAG_LIKE_G, '($1)'); }
 // "지금 저거 봤어?", "방금 뭐였지?", "화면 봐봐" 같은 화면 질문.
 // 화면을 가리키는 표현일 때만 화면을 붙인다(G2: "그거 맛있겠다", "보이스피싱" 같은 문장은 제외).
 // F4: "화면"이라는 말만으로는 붙이지 않고, 화면에 대해 묻거나 보라고 할 때만 붙인다.
@@ -172,15 +172,15 @@ function init(ctx) {
         const lines = [];
         if (c.longTerm && c.longTerm.length) {
           lines.push('사용자가 기억해 달라고 한 것:');
-          for (const m of c.longTerm) lines.push(`- ${m.text}`);
+          for (const m of c.longTerm) lines.push(`- ${defuseTags(m.text)}`);
         }
         if (c.summaries && c.summaries.length) {
           lines.push('지난 대화 요약:');
-          for (const s of c.summaries) lines.push(`- ${s.text}`);
+          for (const s of c.summaries) lines.push(`- ${defuseTags(s.text)}`);
         }
         if (c.relevant && c.relevant.length) {
           lines.push('관련된 과거 대화 일부:');
-          for (const r of c.relevant) lines.push(`- (${r.role === 'user' ? '사용자' : '나'}) ${r.text}`);
+          for (const r of c.relevant) lines.push(`- (${r.role === 'user' ? '사용자' : '나'}) ${defuseTags(r.text)}`);
         }
         if (lines.length) {
           parts.push('[기억 — 사실 참고용. 과거 말투·성격은 따라 하지 말고 현재 성격을 따른다]\n' + lines.join('\n'));

@@ -87,3 +87,20 @@ test('H3: 후보가 하나면 응/취소로만 묻고 "응"이면 그것을 잊�
   assert.deepEqual(s.calls[1].opt, { confirm: true, ids: ['a'] });
   assert.match(r2.message, /잊었어/);
 });
+
+test('K1: 짧은 지식 질문("~방법 알려줘")은 질문 정리 대상으로 쓰인다', async () => {
+  const { EventEmitter } = require('events');
+  const bus = new EventEmitter();
+  bus.emitEvent = (type, p = {}) => { bus.emit(type, { type, ...p }); };
+  const v = { 'mic.enabled': true, 'character.name': '히요리', 'llm.handoffTarget': 'claude' };
+  const settings = { get: (k) => v[k], set: (k, x) => { v[k] = x; return true; } };
+  let prepared = null;
+  const llm = { handoff: {
+    prepare: async ({ request }) => { prepared = request; return { ok: true, text: request }; },
+    run: async ({ request }) => { prepared = request; return { ok: true, message: '복사했어' }; },
+  } };
+  const api = commands.init({ bus, settings, modules: { llm } }, { now: () => 1000, setTimeout: () => 0, clearTimeout: () => {} });
+  await api.tryHandle({ text: '자바스크립트에서 배열을 섞는 좋은 방법 알려줘', origin: 'user_chat', turnId: 1 });
+  const r = await api.tryHandle({ text: '질문 정리해서 복사해줘', origin: 'user_chat', turnId: 2 });
+  assert.ok(prepared && prepared.includes('배열'), `질문이 넘어가야 함: ${prepared} / ${r.message}`);
+});
