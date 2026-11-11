@@ -364,3 +364,30 @@ test('동작 실행 안내는 사용자 대화 지시문에만 들어간다', as
   assert.doesNotMatch(await ctx.modules.conversation.buildSystem({ query: '', purpose: 'proactive' }), /\[동작 실행 —/);
   bus.removeAllListeners();
 });
+
+test('화면 함께 보기 기능을 지시문에 알리고, "볼 수 없다"고 말하지 않게 한다', async () => {
+  const off = makeCtx({ screen: { isActive: () => false, getContextText: () => '' } });
+  assert.match(await off.modules.conversation.buildSystem({ query: '', purpose: 'chat' }), /화면을 볼 수 없다"고 말하지 않는다/);
+  bus.removeAllListeners();
+  const on = makeCtx({ screen: { isActive: () => true, status: () => ({ label: '2번 모니터' }), getContextText: () => '' } });
+  assert.match(await on.modules.conversation.buildSystem({ query: '', purpose: 'chat' }), /2번 모니터 화면을 함께 보고 있다/);
+  bus.removeAllListeners();
+});
+
+test('LLM이 화면 보기를 고르면 실행하고, 명령이 되물으면 그 질문을 말한다', async () => {
+  const runs = [];
+  let pending = null;
+  const ctx = makeCtx({
+    llm: { chat: async () => ({ text: '[실행:screen.start] 응, 같이 보자!' }) },
+    commands: {
+      tryHandle: async () => ({ handled: false }),
+      execute: async (intent, args) => { runs.push({ intent, args }); pending = { kind: 'display' }; return { ok: true, message: '[동작:tilt] 몇 번 모니터를 같이 볼까?' }; },
+      getPending: () => pending,
+    },
+  });
+  const seen = record(['reply.text']);
+  await ctx.modules.conversation.handleUserInput('클로드 켜진 화면 같이 봐 줄래', 'chat');
+  assert.deepStrictEqual(runs, [{ intent: 'screen.start', args: {} }]);
+  assert.strictEqual(seen.pop().text, '몇 번 모니터를 같이 볼까?');
+  bus.removeAllListeners();
+});

@@ -803,3 +803,91 @@ test('LLM 동작 경로(execute window.sit)도 같은 규칙', async () => {
   assert.equal(r.ok, true);
   assert.deepEqual(w.calls, [['sitFloor']]);
 });
+
+// ───── 2026-11-11 입회 검증: 화면 같이 보기 모니터 고르기 ─────
+// DISPLAYS: 0번(id 11) 왼쪽 x=-1920, 1번(id 22, 주) x=0
+function screenSetup(windows = []) {
+  const calls = [];
+  const screen = { start: async (o) => { calls.push(['start', o]); return { ok: true }; }, stop: async () => {} };
+  const w = makeWindowMod({ windows });
+  const s = setup({ modules: { window: w, screen } });
+  return { s, w, calls };
+}
+const CLAUDE_ON2 = { hwnd: 31, title: 'Claude', rect: { x: 300, y: 100, width: 1600, height: 1000 } };
+const CHROME_ON1 = { hwnd: 32, title: '새 탭 - Chrome', rect: { x: -1800, y: 100, width: 1200, height: 800 } };
+
+test('입회: "화면 같이 보자" → 되묻기 → "클로드가 켜져잇는 화면" → Claude 창이 있는 모니터 공유', async () => {
+  const { s, w, calls } = screenSetup([CLAUDE_ON2, CHROME_ON1]);
+  assert.match((await s.say('화면 같이 보자', 'user_voice')).message, /몇 번 모니터를 같이 볼까\? 1번부터 2번까지/);
+  const r = await s.say('클로드가 켜져잇는 화면', 'user_voice');
+  assert.equal(r.handled, true);
+  assert.deepEqual(calls, [['start', { displayId: 22 }]]);
+  assert.match(r.message, /2번 모니터 화면 같이 볼게/);
+  assert.equal(w.calls.length, 0, '캐릭터를 옮기지 않음');
+  for (const [t, id] of [['크롬 있는 쪽', 11], ['지피티 켜진 화면', null]]) {
+    const x = screenSetup([CLAUDE_ON2, CHROME_ON1]);
+    await x.s.say('화면 같이 보자');
+    const rr = await x.s.say(t);
+    if (id) assert.deepEqual(x.calls, [['start', { displayId: id }]], t);
+    else { assert.match(rr.message, /지피티 창을 못 찾았어/); assert.equal(x.s.api.getPending().kind, 'display'); }
+  }
+});
+
+test('입회: 첫 답을 못 알아들어도 한 번 다시 묻고, "2번 화면"으로 공유(LLM으로 넘기지 않음)', async () => {
+  const { s, calls } = screenSetup([]);
+  await s.say('화면 같이 보자');
+  const r1 = await s.say('음 그거 있잖아');
+  assert.equal(r1.handled, true);
+  assert.match(r1.message, /몇 번 모니터인지/);
+  const r2 = await s.say('2번 화면', 'user_voice');
+  assert.equal(r2.handled, true);
+  assert.deepEqual(calls, [['start', { displayId: 22 }]]);
+  // 두 번째로도 못 알아들으면 접는다
+  const x = screenSetup([]);
+  await x.s.say('화면 같이 보자');
+  await x.s.say('음 그거 있잖아');
+  assert.equal((await x.s.say('글쎄 모르겠네')).handled, false);
+  assert.equal(x.s.api.getPending(), null);
+  // 다른 명령이 오면 접고 그 명령
+  const y = screenSetup([]);
+  await y.s.say('화면 같이 보자');
+  await y.s.say('조금 작아져');
+  assert.deepEqual(y.w.calls, [['setScale', 0.85]]);
+  assert.equal(y.s.api.getPending(), null);
+});
+
+test('입회: 모니터 답 여러 형태 — "2번", "두 번째", "왼쪽 모니터", "오른쪽 모니터", "주 모니터", "메인 화면"', async () => {
+  for (const [t, id] of [['2번', 22], ['1번 모니터', 11], ['두 번째', 22], ['첫 번째 화면', 11], ['왼쪽 모니터', 11], ['오른쪽 모니터', 22], ['오른쪽', 22], ['주 모니터', 22], ['메인 화면', 22], ['2', 22]]) {
+    const { s, calls } = screenSetup([]);
+    await s.say('화면 같이 보자');
+    await s.say(t);
+    assert.deepEqual(calls, [['start', { displayId: id }]], t);
+  }
+});
+
+test('입회: 창이 두 모니터에 다 있으면 한 번 묻는다', async () => {
+  const { s, calls } = screenSetup([CLAUDE_ON2, { hwnd: 33, title: 'Claude', rect: { x: -1500, y: 100, width: 900, height: 700 } }]);
+  await s.say('화면 같이 보자');
+  const r = await s.say('클로드 켜진 화면');
+  assert.match(r.message, /클로드 창이 1번, 2번 모니터에 다 있어/);
+  await s.say('1번');
+  assert.deepEqual(calls, [['start', { displayId: 11 }]]);
+});
+
+test('입회: 한 문장 — "화면 같이 보자 2번 모니터", "2번 화면 같이 보자"', async () => {
+  for (const t of ['화면 같이 보자 2번 모니터', '2번 화면 같이 보자', '화면 같이 보자 1번 화면']) {
+    const { s, calls } = screenSetup([]);
+    const r = await s.say(t, 'user_voice');
+    assert.equal(r.handled, true, t);
+    assert.deepEqual(calls, [['start', { displayId: t.includes('1번') ? 11 : 22 }]], t);
+  }
+});
+
+test('모니터 이동 되묻기도 같은 답 형태("다른 모니터로 가줘" 3개 → "오른쪽 모니터")', async () => {
+  const three = [...DISPLAYS, { id: 33, primary: false, workArea: { x: 2560, y: 0, width: 1920, height: 1080 } }];
+  const w = makeWindowMod({ displays: three });
+  const s = setup({ modules: { window: w } });
+  await s.say('다른 모니터로 가줘');
+  await s.say('오른쪽 모니터');
+  assert.deepEqual(w.calls.pop(), ['goToDisplay', 2]);
+});

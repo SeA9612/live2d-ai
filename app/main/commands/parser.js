@@ -69,7 +69,7 @@ function normalize(text, { names = [] } = {}) {
   // 마지막에 붙은 부름말("숨어줘 히요리야")
   while (tokens.length > 1 && nameForms.has(tokens[tokens.length - 1])) tokens.pop();
   // 흔한 오타·음성 인식 표기: '잇어'→'있어'("앉아잇어")
-  tokens = tokens.map((t) => t.replace(/잇(어요|어|을래|을게)/g, '있$1'));
+  tokens = tokens.map((t) => t.replace(/잇(어요|어|을래|을게|는)/g, '있$1'));
   const compactAll = tokens.join('');
   const softened = tokens.filter((t) => !SOFT_TOKENS.has(t));
   const core = (softened.length ? softened : tokens).join('').replace(/^좀(?=.)/, '');
@@ -162,6 +162,9 @@ rule('mic.set', new RegExp(`^(?:마이크|마이크입력)(?:를|좀)?(?:켜|켜
 
 // 13) 화면 같이 보기
 rule('screen.start', new RegExp(`^(?:${DISPLAY_NUM}(?:번|번째)?(?:모니터|화면|디스플레이)(?:을|를)?|(?:내|이|지금)?화면(?:을|를)?)(?:같이|함께|좀)?(?:보자|봐|봐줘|볼래|봐봐|봐줄래|보여줄게|공유할게|공유${HAE}|공유시작|공유시작${HAE}|공유)${AUX}$`),
+  (m) => ({ display: displayNumber(m[1]) }));
+// "화면 같이 보자 2번 모니터"처럼 번호가 뒤에 오는 말
+rule('screen.start', new RegExp(`^(?:화면|모니터)(?:을|를)?(?:같이|함께|좀)?(?:보자|봐|봐줘|볼래|공유${HAE}|공유)${DISPLAY_NUM}(?:번|번째)(?:모니터|화면|디스플레이)?(?:으로|로|요)?$`),
   (m) => ({ display: displayNumber(m[1]) }));
 rule('screen.start', new RegExp(`^(?:화면공유|화면보기)(?:를)?(?:켜|시작|시작${HAE}|${HAE})${AUX}$`), () => ({ display: null }));
 rule('screen.stop', new RegExp(`^(?:(?:화면|화면공유|화면보기)(?:을|를|은|는)?(?:그만봐|그만|그만${HAE}|보지마|보지말아|안봐도돼|꺼|끄|중지|중지${HAE}|끝|끝내|멈춰)|그만봐)${AUX}$`));

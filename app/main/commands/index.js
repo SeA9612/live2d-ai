@@ -565,6 +565,57 @@ function init(ctx, deps = {}) {
     return ok(`[동작:nod] ${why.replace(/요$/, '')}. 대신 여기 바닥에 앉을게.`);
   }
 
+  // ───── 모니터 고르기 답 해석 ─────
+  // 숫자("2번 화면", "두 번째"), 방향("왼쪽 모니터"), 주 모니터("메인"), 창 이름("클로드가 켜져있는 화면", "크롬 있는 쪽")
+  const APP_ALIASES = [
+    [/^(?:클로드|claude)/, ['claude']],
+    [/^(?:챗지피티|챗gpt|chatgpt|지피티|gpt|쳇지피티)/, ['chatgpt', 'gpt']],
+    [/^(?:크롬|chrome)/, ['chrome']],
+    [/^(?:엣지|edge)/, ['edge']],
+    [/^(?:파일탐색기|탐색기|explorer)/, ['파일탐색기', 'fileexplorer', 'explorer']],
+    [/^(?:메모장|notepad)/, ['메모장', 'notepad']],
+    [/^(?:디스코드|discord)/, ['discord']],
+    [/^(?:유튜브|youtube)/, ['youtube']],
+    [/^(?:카톡|카카오톡|kakaotalk)/, ['카카오톡', 'kakaotalk']],
+    [/^(?:vs코드|브이에스코드|vscode|visualstudiocode)/, ['visualstudiocode', 'vscode']],
+  ];
+  const NUM_ANS = /^(?:(\d|[일이삼사오육칠팔구]|첫|한|하나|두|둘|세|셋|네|넷|다섯)(?:번|번째)(?:모니터|화면|디스플레이)?|(\d)(?:모니터|화면|디스플레이)?)(?:으로|로|요|이요|을|를|에서|꺼|거)?(?:가|가줘|봐|봐줘|보자|같이보자|해|해줘)?$/;
+  const WIN_ANS = /^(.{1,30}?)(?:이|가|을|를)?(?:켜져있는|켜있는|켜진|떠있는|열려있는|열린|있는|나오는|보이는)(?:화면|모니터|디스플레이|쪽)(?:으로|로|요|이요|을|를)?(?:가|가줘|봐|봐줘|보자|같이보자)?$/;
+  function displayIndexOfRect(ds, r) {
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    let i = ds.findIndex((d) => { const q = d.bounds || d.workArea; return q && cx >= q.x && cx < q.x + q.width && cy >= q.y && cy < q.y + q.height; });
+    if (i < 0) i = ds.findIndex((d) => { const q = d.bounds || d.workArea; return q && cx >= q.x && cx < q.x + q.width; });
+    return i;
+  }
+  function resolveDisplayAnswer(c, ds) {
+    if (!c) return null;
+    const m = c.match(NUM_ANS);
+    if (m) { const num = displayNumber(m[1] || m[2]); return num ? { num } : null; }
+    if (ds.length && /^(?:왼쪽|좌측|왼편|오른쪽|우측|오른편)(?:에있는|의|쪽)?(?:모니터|화면|디스플레이|거|꺼|쪽)?(?:으로|로|요|을|를)?(?:가|가줘|봐|봐줘|보자|같이보자)?$/.test(c)) {
+      const order = ds.map((d, i) => [((d.bounds || d.workArea) || { x: 0 }).x, i]).sort((x, y) => x[0] - y[0]);
+      const pick = /^(?:왼|좌)/.test(c) ? order[0] : order[order.length - 1];
+      return { num: pick[1] + 1 };
+    }
+    if (ds.length && /^(?:주|메인|기본|본)(?:모니터|화면|디스플레이)(?:으로|로|요|을|를)?(?:가|가줘|봐|봐줘|보자|같이보자)?$/.test(c)) {
+      const i = ds.findIndex((d) => d.primary);
+      return { num: (i >= 0 ? i : 0) + 1 };
+    }
+    const w = c.match(WIN_ANS);
+    if (w) {
+      const name = w[1].replace(/(?:창|앱|프로그램)$/, '');
+      const alias = APP_ALIASES.find(([re]) => re.test(name));
+      const keys = alias ? alias[1] : [name];
+      const label = alias ? name.replace(/(?:이|가)$/, '') : name;
+      const wins = (listWindows() || []).filter((x) => x.rect && !x.cloaked);
+      const hits = wins.filter((x) => { const t = compact(x.title); return keys.some((k) => t.includes(k)); });
+      const idx = [...new Set(hits.map((x) => displayIndexOfRect(ds, x.rect)).filter((i) => i >= 0))].sort((a, b) => a - b);
+      if (idx.length === 1) return { num: idx[0] + 1 };
+      if (idx.length > 1) return { choices: idx.map((i) => i + 1), label };
+      return { notFound: true, label };
+    }
+    return null;
+  }
+
   function placeState() {
     const p = placement();
     try { return p && p.getState ? p.getState() : null; } catch { return null; }
@@ -670,11 +721,19 @@ function init(ctx, deps = {}) {
     if (parsed) return null; // 다른 명령이 오면 되묻기는 접고 그 명령을 처리
     if (CANCEL_RE.test(c)) return ok('[동작:nod] 알았어, 안 할게.');
     if (p.kind === 'display') {
-      const m = c.match(/^(?:(\d|[일이삼사오육칠팔구]|첫|한|하나|두|둘|세|셋|네|넷|다섯)(?:번|번째)?(?:모니터|화면|디스플레이)?(?:으로|로|요|이요|을|를)?(?:가|가줘|봐|봐줘|보자)?)$/);
-      const num = m && displayNumber(m[1]);
-      if (!num) return null;
-      if (p.data.action === 'screen') return EXEC['screen.start']({ display: num });
-      return EXEC['window.goToDisplay']({ display: num });
+      const ds = displays() || [];
+      const a = resolveDisplayAnswer(c, ds);
+      const go = (num) => (p.data.action === 'screen' ? EXEC['screen.start']({ display: num }) : EXEC['window.goToDisplay']({ display: num }));
+      if (a && a.num) return go(a.num);
+      if (a && a.choices && !p.data.reasked) {
+        setPending('display', { ...p.data, reasked: true });
+        return ok(`[동작:tilt] ${a.label} 창이 ${a.choices.map((k) => `${k}번`).join(', ')} 모니터에 다 있어. 몇 번으로 할까?`);
+      }
+      // 알아듣지 못한 답: 한 번만 다시 묻고, 그다음엔 접는다(forgetConfirm과 같은 규칙)
+      if (p.data.reasked) return null;
+      setPending('display', { ...p.data, reasked: true });
+      const why = a && a.notFound ? `${a.label} 창을 못 찾았어. ` : '';
+      return ok(`[동작:tilt] ${why}몇 번 모니터인지 숫자(1번~${ds.length || 2}번)나 "왼쪽/오른쪽", 또는 "클로드 켜진 화면"처럼 말해 줘.`);
     }
     if (p.kind === 'moveSide') {
       const h = /오른|우측/.test(c) ? 'right' : (/왼|좌측/.test(c) ? 'left' : null);
