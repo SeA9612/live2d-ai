@@ -372,6 +372,16 @@ function init(ctx) {
     anchors,
     // 지금 숨어 있는 이유: 'user'(숨어줘·트레이) | 'fullscreen'(전체화면 자동 숨김). 명령 답변이 솔직하도록 공개
     getHideReasons: () => [...hideReasons],
+    // 그 모니터를 지금 전체화면 프로그램이 덮고 있고 전체화면 숨김이 켜져 있으면 true(명령 팀: 이동 전 안내)
+    fullscreenOnDisplay: (displayId) => {
+      if (settings.get('window.fullscreenHide') === false) return false;
+      const mon = fullscreen.foregroundFullscreen();
+      const d = getDisplays().find((x) => x.id === displayId);
+      if (!mon || !d) return false;
+      let phys = d.bounds;
+      try { if (screen.dipToScreenRect) phys = screen.dipToScreenRect(null, d.bounds); } catch { /* DIP */ }
+      return Math.abs(phys.x - mon.x) <= 2 && Math.abs(phys.y - mon.y) <= 2;
+    },
     BASE_SIZE,
   };
 }

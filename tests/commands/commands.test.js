@@ -293,14 +293,14 @@ test('기대기: 옆 창 하나 → 기대기, 둘 이상 → 제목 질문 → 
   assert.deepEqual(two.calls.pop(), ['leanOn', 4]);
 });
 
-test('기대기: 옆 창이 없으면 맨 앞 창, 제목 지정·없는 제목', async () => {
+test('기대기: 옆 창이 없고 근처에 기댈 창도 없으면 데려다 달라고 함(2회차 R2-2), 제목 지정·없는 제목', async () => {
   const w = makeWindowMod({ windows: [
     { hwnd: 9, title: 'Visual Studio Code', rect: { x: 3000, y: 0, width: 800, height: 600 } },
     { hwnd: 8, title: '카카오톡', rect: { x: 4000, y: 0, width: 400, height: 600 } },
   ] });
   const s = setup({ modules: { window: w } });
-  await s.say('여기 기대');
-  assert.deepEqual(w.calls.pop(), ['leanOn', 9]);
+  assert.equal((await s.say('여기 기대')).message, '[감정:regret] 기댈 창이 근처에 없어. 기댈 창 옆으로 데려다 줄래?');
+  assert.equal(w.calls.length, 0);
   await s.say('카카오톡 창에 기대줘');
   assert.deepEqual(w.calls.pop(), ['leanOn', 8]);
   assert.match((await s.say('엑셀 창에 기대줘')).message, /못 찾았어/);
@@ -1255,4 +1255,171 @@ test('#15·#20: 정리할 진짜 질문이 없으면 "어떤 질문을 정리할
   await s.say('엑셀에서 중복된 행을 지우는 매크로를 어떻게 만들어야 할지 모르겠어');
   await s.say('질문 정리해서 복사해줘');
   assert.deepEqual(calls.pop(), ['prepare', '엑셀에서 중복된 행을 지우는 매크로를 어떻게 만들어야 할지 모르겠어']);
+});
+
+// ───── 재검증 01·04 2회차 ─────
+test('2회차 #1: "옆 창에 기대 줄래?" — "옆"은 제목이 아니라 가장 가까운 옆 창(묻지 않음)', async () => {
+  const wins = [
+    { hwnd: 4, title: '메모장 A', rect: { x: 700, y: 600, width: 400, height: 600 } }, // 오른쪽 끝 1100 (가운데 1200에서 100)
+    { hwnd: 5, title: '메모장 B', rect: { x: 1260, y: 600, width: 400, height: 600 } }, // 왼쪽 끝 1260 (60)
+  ];
+  for (const t of ['옆 창에 기대 줄래?', '바로 옆 창에 기대줘', '가까운 창에 기대줘']) {
+    const w = makeWindowMod({ windows: wins });
+    const s = setup({ modules: { window: w } });
+    const r = await s.say(t, 'user_voice');
+    assert.doesNotMatch(r.message, /제목의 창을 못 찾았어/, t);
+    assert.deepEqual(w.calls.pop(), ['leanOn', 5], t);
+    assert.equal(s.api.getPending(), null, t);
+  }
+});
+
+test('2회차 #3·04 R1: 질문 정리·넘기기는 1분 안의 진짜 질문만, 없으면 묻고 "복사했어"라고 하지 않음', async () => {
+  const calls = [];
+  const handoff = {
+    open: async (t) => { calls.push(['open', t]); return { ok: true }; },
+    prepare: async (o) => { calls.push(['prepare', o.request]); return { ok: true, copied: true }; },
+    run: async (o) => { calls.push(['run', o.request]); return { ok: true, copied: true, message: '정리해서 복사했어.' }; },
+  };
+  const s = setup({ modules: { llm: { handoff } } });
+  const ASK = '[동작:tilt] 어떤 질문을 정리할까? 물어볼 내용을 먼저 말해 줘.';
+  for (const chat of ['응 그래서 손가락이 아파', '너 앉아 있는 거 귀엽다', '화면 잠그는 기능 있어?', '지금 화면에 뭐 있어?']) {
+    await s.say(chat);
+    assert.equal((await s.say('질문 정리해서 복사해줘')).message, ASK, chat);
+    assert.equal((await s.say('질문 정리해서 복사해 주세요')).message, ASK, chat);
+  }
+  // 넘기기: 질문이 없으면 앱만 열고 복사했다고 하지 않음
+  for (const t of ['GPT에 물어볼래', '이거 GPT한테 넘겨 줄 수 있어?']) {
+    const r = await s.say(t);
+    assert.equal(r.handled, true, t);
+    assert.doesNotMatch(r.message, /복사했어/, t);
+    assert.deepEqual(calls.pop(), ['open', 'chatgpt'], t);
+  }
+  assert.equal(calls.length, 0);
+  // 진짜 질문(1분 안) → 그 질문
+  await s.say('파이썬에서 CSV 파일 합치는 방법을 모르겠어');
+  await s.say('질문 정리해서 복사해줘');
+  assert.deepEqual(calls.pop(), ['prepare', '파이썬에서 CSV 파일 합치는 방법을 모르겠어']);
+  // 1분이 지나면 쓰지 않음
+  s.clock.advance(61_000);
+  assert.equal((await s.say('질문 정리해서 복사해줘')).message, ASK);
+  // 복사가 안 됐으면 "복사했어"라고 하지 않음
+  handoff.prepare = async () => ({ ok: true, copied: false, message: '클립보드에 복사하지 못했어.' });
+  await s.say('엑셀 수식이 자꾸 오류 나는데 왜 그런지 모르겠어');
+  const r = await s.say('질문 정리해서 복사해줘');
+  assert.equal(r.ok, false);
+  assert.doesNotMatch(r.message, /복사했어\./);
+});
+
+test('2회차 #5: 넘기기 맥락에서 명령 말과 명령 답을 뺀다', async () => {
+  let got = null;
+  const handoff = { open: async () => ({ ok: true }), run: async (o) => { got = o.recentTurns; return { ok: true, copied: true, message: '복사했어.' }; } };
+  const turns = [
+    { role: 'user', text: 'CSV 두 개를 합치고 싶어' }, { role: 'assistant', text: '어떤 열로 합칠까?' },
+    { role: 'user', text: '잠가줘' }, { role: 'assistant', text: '컴퓨터 화면을 잠글까?' },
+    { role: 'user', text: '음 글쎄' }, { role: 'assistant', text: '컴퓨터를 잠글까?' },
+    { role: 'user', text: '아니' }, { role: 'assistant', text: '알았어, 안 잠글게.' },
+    { role: 'user', text: '조금 작아져' }, { role: 'assistant', text: '조금 작아졌어. (85%)' },
+    { role: 'user', text: 'id 열 기준으로 합치는 방법이 궁금해' },
+  ];
+  const memory = { getContext: async () => ({ recentTurns: turns }), parseMemoryIntent: () => null };
+  const s = setup({ modules: { llm: { handoff }, memory } });
+  await s.say('id 열 기준으로 합치는 방법이 궁금해');
+  await s.say('클로드에서 해결하자');
+  assert.deepEqual(got.map((t) => t.text), ['CSV 두 개를 합치고 싶어', '어떤 열로 합칠까?', 'id 열 기준으로 합치는 방법이 궁금해']);
+});
+
+test('2회차 #7: "…있는데 그거 좀 기억해 줄래"는 군말 없이 저장', async () => {
+  const items = [];
+  const memory = { remember: async (t) => { items.push(t); return { text: t }; }, parseMemoryIntent: require('../../app/main/memory/intent.js').parseMemoryIntent };
+  const s = setup({ modules: { memory } });
+  await s.say('나 다음 주에 시험 있는데 그거 좀 기억해 줄래');
+  assert.equal(items[0], '나 다음 주에 시험 있어');
+  await s.say('내 생일은 3월 2일이야 한번 기억해줘');
+  assert.doesNotMatch(items[1], /한번$/);
+});
+
+test('2회차 #11: 잊기 확인으로 지운 직후 "이건 잊어줘"는 지운 것을 다시 잡지 않고 묻는다', async () => {
+  const mem = memFake();
+  const s = setup({ modules: { memory: mem } });
+  await s.say('우리 집은 망원동이야 기억해줘');
+  await s.say('주소 잊어줘');
+  await s.say('응');
+  const n = mem.calls.length;
+  const r = await s.say('이건 잊어줘');
+  assert.match(r.message, /뭘 잊을지/);
+  assert.equal(mem.calls.length, n);
+});
+
+test('2회차 #8: 전체화면인 모니터로 가면 숨어 있겠다고 말한다', async () => {
+  const w = makeWindowMod({ curDisplay: 22 });
+  w.fullscreenOnDisplay = (id) => id === 11;
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('저쪽 모니터로 좀 가 볼래?');
+  assert.deepEqual(w.calls.pop(), ['goToDisplay', 0]);
+  assert.match(r.message, /1번 모니터로 갈게\. 그런데 거기는 지금 전체화면이라 가면 숨어 있을게\./);
+  const w2 = makeWindowMod({ curDisplay: 11 });
+  w2.fullscreenOnDisplay = () => false;
+  assert.doesNotMatch((await setup({ modules: { window: w2 } }).say('2번 모니터로 가줘')).message, /전체화면/);
+});
+
+test('AI 동작 window.goToDisplay {display:"other"} — 모니터 2개면 다른 모니터로', async () => {
+  const w = makeWindowMod({ curDisplay: 22 });
+  const s = setup({ modules: { window: w } });
+  const r = await s.api.execute('window.goToDisplay', { display: 'other' }, { origin: 'llm_action' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(w.calls.pop(), ['goToDisplay', 0]);
+});
+
+test('2회차 #9: 규칙이 못 잡던 12개 표현', () => {
+  const s = setup();
+  const P = (t) => { const p = s.api.parse(t); return p && p.intent; };
+  for (const [t, intent] of [
+    ['가운데로 와줘', 'window.moveTo'], ['오른쪽 아래로 와', 'window.moveTo'], ['왼쪽 위로 가 볼래?', 'window.moveTo'],
+    ['비켜 봐 줄래?', 'window.stepAside'], ['비켜바', 'window.stepAside'], ['이제 나와도 돼', 'window.show'],
+    ['맘대로 돌아다녀도 돼', 'window.startRoam'], ['히요리 씨, 오른쪽 위로 가 주실래요?', 'window.moveTo'],
+    ['바닥에 앉아 있을래?', 'window.sitFloor'], ['그만 앉아 있고 일어나', 'window.standUp'], ['그만 기대고 일어나', 'window.standUp'],
+    ['오늘 무슨 요일이죠?', 'time.date'],
+  ]) assert.equal(P(t), intent, t);
+  assert.equal(s.api.parse('히요리 씨, 오른쪽 위로 가 주실래요?').args.corner, 'top-right');
+  for (const t of ['영화 볼래?', '이리 와', '같이 갈래?', '친구가 타이머 맞춰 달래', '어제 잠깐 일어났다가', '고양이가 일어났어', '10분 동안 뭐 하지']) assert.equal(P(t), null, t);
+});
+
+// ───── 재검증 03 2회차 R2-1·R2-2 ─────
+test('R2-1: 창 위에 앉으러 가다가 새 명령이 이어받으면 바닥에 앉지도, 실패를 말하지도 않음', async () => {
+  const w = seatWin([BEHIND]);
+  w.placement.sitOn = (h) => { w.calls.push(['sitOn', h]); return Promise.resolve({ ok: false, message: '다른 동작으로 바뀌었어요', cancelled: true }); };
+  const s = setup({ modules: { window: w } });
+  await s.say('앉아 있어');
+  const r = await s.say('창 위');
+  assert.deepEqual(w.calls, [['sitOn', 8]]);
+  assert.equal(r.ok, true);
+  assert.equal(r.message, undefined);
+});
+
+test('R2-1: 다가가는 중 창이 내려가면 "창이 내려가서 바닥에 앉았어"', async () => {
+  const w = seatWin([BEHIND]);
+  w.placement.sitOn = (h) => { w.calls.push(['sitOn', h]); return Promise.resolve({ ok: false, lost: true, message: '창이 내려갔어요' }); };
+  const s = setup({ modules: { window: w } });
+  await s.say('앉아 있어');
+  const r = await s.say('창 위에');
+  assert.deepEqual(w.calls, [['sitOn', 8], ['sitFloor']]);
+  assert.equal(r.message, '[동작:nod] 창이 내려가서 바닥에 앉았어.');
+  assert.doesNotMatch(r.message, /다른 동작/);
+});
+
+test('R2-2: 옆 창이 없으면 맨 앞(최대화) 창이 아니라 가까운 기댈 수 있는 창', async () => {
+  const wins = [
+    { hwnd: 1, title: 'Chrome', maximized: true, rect: { x: 0, y: 0, width: 2560, height: 1392 } },
+    { hwnd: 2, title: '먼 창', rect: { x: 2300, y: 600, width: 200, height: 700 } },  // 옆면까지 1100
+    { hwnd: 3, title: '가까운 창', rect: { x: 1700, y: 500, width: 400, height: 800 } }, // 옆면까지 500
+    { hwnd: 4, title: '높이 뜬 창', rect: { x: 1500, y: 50, width: 300, height: 200 } }, // 팔꿈치 높이 밖
+  ];
+  const w = makeWindowMod({ windows: wins });
+  const s = setup({ modules: { window: w } });
+  const r = await s.say('이 창에 기대줘');
+  assert.deepEqual(w.calls.pop(), ['leanOn', 3]);
+  assert.match(r.message, /가까운 창/);
+  const w2 = makeWindowMod({ windows: [wins[0], wins[3]] });
+  assert.match((await setup({ modules: { window: w2 } }).say('이 창에 기대줘')).message, /기댈 창이 근처에 없어\. 기댈 창 옆으로 데려다 줄래\?/);
+  assert.equal(w2.calls.length, 0);
 });

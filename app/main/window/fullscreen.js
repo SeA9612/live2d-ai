@@ -27,6 +27,20 @@ function createFullscreenWatcher({ getCharacterPhysRect, onChange, ownPid = proc
     return !!ch && geo.intersectArea(ch, mon.monitor) > 0;
   }
 
+  // 지금 앞 창이 전체화면이면 그 모니터(물리 픽셀). 캐릭터 위치와 무관(모니터 이동 전 안내용)
+  function foregroundFullscreen() {
+    try {
+      if (!win32.available()) return null;
+      const fg = win32.foreground();
+      if (!fg || SHELL_CLASSES.has(win32.className(fg)) || win32.processId(fg) === ownPid) return null;
+      if (!win32.isVisible(fg) || win32.isIconic(fg)) return null;
+      const mon = win32.monitorOf(fg);
+      const rect = win32.windowRect(fg);
+      if (!mon || !geo.isFullscreenWindow({ rect, monitor: mon.monitor, style: win32.style(fg), zoomed: win32.isZoomed(fg) })) return null;
+      return mon.monitor;
+    } catch { return null; }
+  }
+
   function tick() {
     let now = false;
     try { now = check(); } catch (err) { console.warn('[fullscreen] 확인 실패', err.message); }
@@ -43,6 +57,7 @@ function createFullscreenWatcher({ getCharacterPhysRect, onChange, ownPid = proc
       if (active) { active = false; onChange(false, null); }
     },
     isActive: () => active,
+    foregroundFullscreen,
     checkNow: tick,
   };
 }

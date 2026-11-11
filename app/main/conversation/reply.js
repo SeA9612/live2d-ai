@@ -13,7 +13,7 @@ const ACTION_RE = /\[(?:실행|action)\s*[:：]\s*([a-zA-Z.]+)(?:\s*[:：]\s*([a
 const SAFE_ACTIONS = {
   'window.stepAside': () => ({}),
   'window.moveTo': (v) => (['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center'].includes(v) ? { corner: v } : null),
-  'window.goToDisplay': (v) => (/^\d$/.test(v || '') ? { display: Number(v) } : null),
+  'window.goToDisplay': (v) => (/^\d$/.test(v || '') ? { display: Number(v) } : (v === 'other' ? { display: 'other' } : null)),
   'window.sit': () => ({}),
   'window.sitFloor': () => ({}),
   'window.standUp': () => ({}),
@@ -85,7 +85,7 @@ const ACTION_GUIDE = [
   '사용자가 지금 이 메시지에서 직접 부탁한 동작이면 답변 맨 앞에 [실행:이름] 또는 [실행:이름:값] 태그를 하나 붙인다. 그러면 프로그램이 그 동작을 실제로 한다.',
   '- window.stepAside: 비켜/옆으로 가기',
   '- window.moveTo:bottom-right|bottom-left|top-right|top-left|center: 화면의 그 위치로 걸어가기',
-  '- window.goToDisplay:숫자: 그 번호 모니터로 가기 (예: [실행:window.goToDisplay:2])',
+  '- window.goToDisplay:숫자: 그 번호 모니터로 가기 (예: [실행:window.goToDisplay:2]), window.goToDisplay:other: 지금과 다른 모니터로 가기("다른 화면/저쪽 모니터로")',
   '- window.sit: 아래 창 위에 앉기(창이 없으면 바닥에 앉기)',
   '- window.sitFloor: 바닥으로 내려와 앉기',
   '- window.standUp: 앉거나 기댄 자세에서 일어나기',

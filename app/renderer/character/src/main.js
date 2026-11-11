@@ -344,6 +344,10 @@ async function pollCursor() {
       const inside = c.rel.x >= 0 && c.rel.y >= 0 && c.rel.x < S.W && c.rel.y < S.H;
       if (!inside && S.mouse.inside) { S.mouse.inside = false; S.mouse.moved = true; }
       if (inside && !S.mouse.inside) { S.mouse.x = c.rel.x; S.mouse.y = c.rel.y; S.mouse.inside = true; S.mouse.moved = true; }
+      // 창이 걸어서 움직이면 커서는 그대로여도 창 기준 위치가 바뀐다 → 그 화소로 다시 판정(투명 부분은 클릭 통과 유지)
+      else if (inside && !S.localDrag && (Math.abs(c.rel.x - S.mouse.x) >= 1 || Math.abs(c.rel.y - S.mouse.y) >= 1)) {
+        S.mouse.x = c.rel.x; S.mouse.y = c.rel.y; S.mouse.moved = true;
+      }
       const now = performance.now();
       if (c.win && S.lastWin) {
         const dt = Math.max(0.016, (now - S.lastWin.t) / 1000);

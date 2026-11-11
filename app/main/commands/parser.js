@@ -39,7 +39,7 @@ const H = { 오른쪽: 'right', 우측: 'right', 오른편: 'right', 왼쪽: 'le
 const V = { 아래: 'bottom', 아래쪽: 'bottom', 밑: 'bottom', 하단: 'bottom', 위: 'top', 위쪽: 'top', 상단: 'top' };
 const H_ALT = '(오른쪽|우측|오른편|왼쪽|좌측|왼편)';
 const V_ALT = '(아래쪽|아래|밑|하단|위쪽|위|상단)';
-const MOVE_VERB = `(?:가|가봐|가있어|가서있어|이동${HAE}|이동|옮겨가|옮겨|움직여|비켜|붙어)${AUX}`;
+const MOVE_VERB = `(?:가|가봐|가볼래|가있어|가서있어|와|와봐|와볼래|이동${HAE}|이동|옮겨가|옮겨|움직여|비켜|붙어)${AUX}`;
 
 const LLM_TARGETS = [
   { re: /^(?:클로드코드|클로드|claude|claudecode)/, target: 'claude', name: '클로드' },
@@ -51,7 +51,7 @@ function llmTarget(word) {
   return null;
 }
 
-const POLITE_ASK_RE = /(?:줄래|줄래요|주실래|주실래요|줄수있어|줄수있어요|줄수있니|줄수있나요|주겠어|주겠니|주시겠어요|주시겠어|해줄래|해줄래요|해줄수있어)$/;
+const POLITE_ASK_RE = /(?:있을래|볼래|줄래|줄래요|주실래|주실래요|줄수있어|줄수있어요|줄수있니|줄수있나요|주겠어|주겠니|주시겠어요|주시겠어|해줄래|해줄래요|해줄수있어)$/;
 
 // 이름 음성 인식 변형(재검증 02 §4): 첫 음절 ㅣ↔ㅢ, 첫 자음 ㅎ 탈락, 둘째 음절 ㅛ→ㅗ/ㅠ ("히요리" → 희요리·이요리·히오리·희유리…)
 function nameVariants(name) {
@@ -87,7 +87,12 @@ function normalize(text, { names = [] } = {}) {
     for (const v of nameVariants(b)) for (const suf of ['', '야', '아', '씨', '님', '쨩', '짱', '이', '의']) nameForms.add(v + suf);
   }
   // 맨 앞 부름말 제거(여러 개 가능)
-  while (tokens.length > 1 && (LEAD_FILLERS.has(tokens[0]) || nameForms.has(tokens[0]))) tokens.shift();
+  while (tokens.length > 1 && (LEAD_FILLERS.has(tokens[0]) || nameForms.has(tokens[0]))) {
+    const wasName = nameForms.has(tokens[0]);
+    tokens.shift();
+    // "히요리 씨, …"처럼 띄어 쓴 높임말도 함께 뗀다
+    if (wasName && tokens.length > 1 && /^(?:씨|님|양|야|아)$/.test(tokens[0])) tokens.shift();
+  }
   // 마지막에 붙은 부름말("숨어줘 히요리야")
   while (tokens.length > 1 && nameForms.has(tokens[tokens.length - 1])) tokens.pop();
   // 흔한 오타·음성 인식 표기: '잇어'→'있어'("앉아잇어")
@@ -109,7 +114,7 @@ function rule(intent, re, args, extra = {}) { RULES.push({ intent, re, args, ...
 //    → normalize 전에 별도 처리(잠깐만이 SOFT 토큰과 겹치지 않도록)
 
 // 1) 비켜 서기
-rule('window.stepAside', new RegExp(`^(?:옆으로|저쪽으로|저리로?|한쪽으로|구석으로|딴데로|다른데로)?(?:비켜|비켜서|비켜줄래|비켜있어|비켜서있어)${AUX}$`));
+rule('window.stepAside', new RegExp(`^(?:옆으로|저쪽으로|저리로?|한쪽으로|구석으로|딴데로|다른데로)?(?:비켜|비켜서|비켜줄래|비켜있어|비켜서있어|비켜봐줄래|비켜바|비켜봐|비켜볼래)${AUX}$`));
 rule('window.stepAside', new RegExp(`^(?:옆으로|저쪽으로|저리로?|한쪽으로|구석으로|딴데로|다른데로)(?:가|가봐|가있어|가서있어|좀가|이동${HAE}|붙어)${AUX}$`));
 rule('window.stepAside', new RegExp(`^(?:화면|앞|이거|글씨|글자|내화면|창)?(?:을|를)?(?:가리지마|가리지말아|가리지말아줘|가리지마요|가리지말고비켜)${AUX}$`));
 
@@ -134,7 +139,7 @@ rule('window.goToDisplay', new RegExp(`^(다른|옆|반대편|반대쪽|저쪽|�
 // 4) 자동 이동 중지/재개
 rule('window.stopRoam', new RegExp(`^(?:(?:거기|여기|그자리|이자리)(?:에|서|에서)?(?:가만히|가만)?(?:있어|서있어|있어줘|있을래|있어요|머물러|기다려)|가만히있어|가만있어|그대로있어|돌아다니지마|돌아다니지말아|돌아다니지말고있어|움직이지마|움직이지말아|그만돌아다녀|돌아다니는거그만|산책그만|산책그만해|자동이동꺼|자동이동멈춰|자동이동중지)${AUX}$`),
   null, { guard: (n) => !n.question });
-rule('window.startRoam', new RegExp(`^(?:돌아다녀도돼|돌아다녀도괜찮아|돌아다녀|돌아다녀도좋아|자유롭게돌아다녀|자유롭게다녀|마음대로돌아다녀|맘대로돌아다녀|산책해|산책해도돼|산책다녀|움직여도돼|자동이동켜|자동이동다시켜|자동이동시작)${AUX}$`));
+rule('window.startRoam', new RegExp(`^(?:맘대로|마음대로|자유롭게|편하게)?(?:돌아다녀도돼|돌아다녀도괜찮아|돌아다녀|돌아다녀도좋아|자유롭게돌아다녀|자유롭게다녀|마음대로돌아다녀|맘대로돌아다녀|산책해|산책해도돼|산책다녀|움직여도돼|자동이동켜|자동이동다시켜|자동이동시작)${AUX}$`));
 
 // 5) 음량(크기보다 먼저: "소리 크게 해줘")
 rule('voice.volumeDown', new RegExp(`^(?:(?:조용히|작게|살살|작은소리로|낮은소리로)(?:말해|얘기해|이야기해|말할래|말하자)|(?:소리|목소리|볼륨|음량|말소리)(?:를|좀)?(?:줄여|낮춰|작게${HAE}|작게|줄여줘|낮춰줘|조금만|더작게))${AUX}$`));
@@ -147,14 +152,14 @@ rule('window.scale', new RegExp(`^(?:크기|사이즈)(?:를)?(?:줄여|작게${
 
 // 7) 숨기/나오기
 rule('window.hide', new RegExp(`^(?:숨어|숨어있어|숨어줘|숨을래|숨어봐|사라져|사라져봐|안보이게${HAE}|들어가있어|숨어있을래)${AUX}$`), null, { guard: (n) => !n.question });
-rule('window.show', new RegExp(`^(?:나와|나와봐|나와줘|나타나|나타나봐|돌아와|보여|보여줘)${AUX}$`), null, {
+rule('window.show', new RegExp(`^(?:나와|나와봐|나와줘|나와도돼|나와도괜찮아|나타나|나타나봐|돌아와|보여|보여줘)${AUX}$`), null, {
   // "보여줘"만 단독일 때는 무엇을 보여달라는지 모호 → '다시'가 있을 때만
   guard: (n) => !/^(?:보여|보여줘)/.test(n.core) || n.tokens.includes('다시'),
 });
 
 // 8) 앉기
 // 8-0) 일어서기("일어나", "일어나줘/죠", "일어서", "그만 앉아") — 재검증 F4
-rule('window.standUp', new RegExp(`^(?:이제|그만)?(?:일어나|일어나봐|일어날래|일어서|일어서봐|일어서있어|일어나서있어|그만앉아|그만앉아있어|앉지마|앉아있지마|일어나야지)${AUX}$`), null, { guard: (n) => !n.question });
+rule('window.standUp', new RegExp(`^(?:이제|그만)?(?:앉아있고|앉고|기대고|기대지말고|앉아있지말고)?(?:일어나|일어나봐|일어날래|일어서|일어서봐|일어서있어|일어나서있어|그만앉아|그만앉아있어|앉지마|앉아있지마|일어나야지)${AUX}$`), null, { guard: (n) => !n.question });
 
 // 8-1) 바닥으로 내려오기·바닥에 앉기("바닥으로 내려와", "내려와", "거기 바닥에 앉아 있어") — 창 위 앉기보다 먼저
 rule('window.sitFloor', new RegExp(`^(?:거기|여기|저기)?(?:바닥|땅|아래|밑)?(?:에|으로|로)?(?:내려와|내려와봐|내려올래|내려가|내려가있어|내려앉아|내려와서앉아|내려와서앉아있어|내려가서앉아|내려가서앉아있어)${AUX}$`), null, { guard: (n) => !n.question });
@@ -166,6 +171,8 @@ rule('window.lean', new RegExp(`^(?:(이|저|그|여기|거기)?(?:창|창문|�
   (m) => {
     const title = (m[2] || m[3] || '').replace(/(?:의|이라는|라는)$/, '');
     if (!title || /^(?:이|저|그|여기|거기|이거|저거|그거)$/.test(title)) return { title: null };
+    // "옆 창", "바로 옆", "가까운 창"은 제목이 아니라 캐릭터 옆 가장 가까운 창(재검증 01 2회차 #1)
+    if (/^(?:옆|옆에|옆에있는|옆의|그옆|바로옆|바로옆에|바로옆에있는|저기|저기있는|가까운|제일가까운|가장가까운|근처|근처에있는|옆쪽)$/.test(title)) return { title: null, nearest: true };
     // "의자에 기대 있어"처럼 창이라는 말 없이 "X에"만 있으면 요청 어미(줘/봐/줄래)가 있을 때만 명령
     if (m[3] && !/(?:줘|주세요|줄래|줄래요|봐|봐줘|주라)$/.test(m[0])) return null;
     return { title };
@@ -201,7 +208,7 @@ rule('time.now', /^(?:지금|현재)?(?:시간이?|시각이?)?몇시(?:야|예�
 rule('time.now', new RegExp(`^(?:지금|현재)?(?:시간|시각|몇시인지)(?:좀)?(?:알려|말해)${AUX}$`));
 rule('time.date', /^(?:오늘|오늘이)?(?:몇월)?(?:며칠|몇일)(?:이야|이에요|이지|이죠|죠|이니|인가요|이냐|이었지|인지알려줘)?$/);
 rule('time.date', new RegExp(`^(?:오늘)?(?:날짜|요일)(?:좀)?(?:알려|말해)${AUX}$`));
-rule('time.date', /^(?:오늘|오늘이)?무슨요일(?:이야|이에요|이지|이니|인가요|이냐|인지알려줘)?$/);
+rule('time.date', /^(?:오늘|오늘이)?무슨요일(?:이야|이에요|이지|이죠|죠|이니|인가요|이냐|인지알려줘)?$/);
 rule('time.date', new RegExp(`^오늘(?:날짜|요일)(?:알려|말해)?${AUX}$`));
 
 // 15) 타이머

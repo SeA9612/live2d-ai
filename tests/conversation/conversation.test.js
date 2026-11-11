@@ -335,7 +335,7 @@ test('LLM이 고른 안전한 동작은 실행하고, 목록 밖 동작·자발 
   const seen = record(['reply.text']);
   await ctx.modules.conversation.handleUserInput('2번 모니터로 가죠', 'voice');
   assert.deepStrictEqual(runs, [{ intent: 'window.goToDisplay', args: { display: 2 }, origin: 'user_voice' }]);
-  assert.strictEqual(seen.pop().text, '응, 2번 모니터로 갈게!');
+  assert.strictEqual(seen.pop().text, '갔어', '실제 실행 결과를 말한다');
   // 목록에 없는 동작(화면 잠금)은 실행하지 않는다
   reply = '[실행:system.lock] 잠글게';
   await ctx.modules.conversation.handleUserInput('잠가', 'chat');

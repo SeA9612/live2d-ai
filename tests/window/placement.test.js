@@ -385,3 +385,26 @@ test('F6: 위 모서리로 간 뒤 발 아래가 비면 잠시 뒤 바닥으로,
   assert.equal(s3.p.getState().pose, 'stand', '최대화 창에 가려진 창에는 내려앉지 않음');
   assert.equal(s3.b.y, 1392 - 679);
 });
+
+test('R2-1: 다가가는 중 창 최소화 → sitOn 결과는 lost(다른 동작으로 바뀜이 아님)', async () => {
+  const win = { hwnd: 9, rect: { x: 1700, y: 700, width: 800, height: 500 }, minimized: false };
+  const s = setup({ windows: { 9: win } });
+  s.p.speed = 300;
+  const go = s.p.sitOn(9);
+  await new Promise((res) => setTimeout(res, 60));
+  win.minimized = true; win.rect = null;
+  s.bus.emitEvent('window.targetChanged', { hwnd: 9, rect: null, state: 'minimized' });
+  const r = await go;
+  assert.equal(r.lost, true);
+  assert.equal(r.message, '창이 내려갔어요');
+  // 새 명령이 이어받으면 cancelled
+  const win2 = { hwnd: 7, rect: { x: 300, y: 700, width: 800, height: 500 }, minimized: false };
+  const s2 = setup({ windows: { 7: win2 } });
+  s2.p.speed = 300;
+  const go2 = s2.p.sitOn(7);
+  await new Promise((res) => setTimeout(res, 60));
+  s2.p.moveTo({ corner: 'bottom-right' });
+  const r2 = await go2;
+  assert.equal(r2.cancelled, true);
+  assert.equal(r2.lost, undefined);
+});

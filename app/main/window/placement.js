@@ -88,8 +88,16 @@ class Placement {
       if (!w || w.minimized || !w.rect) return fail('그 창을 찾을 수 없어요');
       // 다가가는 동안 최소화·닫힘을 바로 알 수 있게 먼저 추적한다(F3). 실패·취소 때는 아래 finally에서 푼다.
       this.state.approach = Number(hwnd);
+      this.state.approachLost = null;
       this.tracker.track(hwnd);
-      try { return await this._sitOnRun(tk, hwnd, w); } finally {
+      try {
+        const res = await this._sitOnRun(tk, hwnd, w);
+        // 다가가는 중 대상 창이 내려가 멈춘 것이면 '다른 동작으로 바뀜'이 아니라 그 이유를 돌려준다(2회차 R2-1)
+        if (res && res.cancelled && this.state.approachLost && this.state.approachLost.hwnd === Number(hwnd)) {
+          return { ok: false, lost: true, message: this.state.approachLost.reason };
+        }
+        return res;
+      } finally {
         if (this.state.approach === Number(hwnd)) this.state.approach = null;
         if (this.state.target !== Number(hwnd)) this.tracker.untrack(hwnd);
       }
@@ -486,8 +494,9 @@ class Placement {
     if (this.state.busy && this.state.approach != null && ev.hwnd === this.state.approach && (ev.state === 'minimized' || ev.state === 'closed' || !ev.rect)) {
       // 앉으러 가는 중에 그 창이 내려가면 하던 동작을 멈추고 바닥으로(F3)
       this.state.approach = null;
+      this.state.approachLost = { hwnd: ev.hwnd, reason: ev.state === 'closed' ? '창이 닫혔어요' : '창이 내려갔어요' };
       this.tracker.untrack(ev.hwnd);
-      this._drop(ev.state === 'closed' ? '창이 닫혔어요' : '창이 내려갔어요');
+      this._drop(this.state.approachLost.reason);
       return;
     }
     if (this.state.target == null || ev.hwnd !== this.state.target) return;
