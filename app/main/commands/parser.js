@@ -306,7 +306,15 @@ function sttFixup(text) {
 
 // 텍스트 전체 해석. opts: { names, memoryParser }
 // 순서: 원문 → 끝 '죠'류를 '줘'로 → 음성 인식 오인식 고친 문장(→ 다시 '죠'류)
+// 기능이 무엇인지·어떻게 쓰는지 묻는 말은 명령이 아니다("기억 목록이 뭐야", "타이머가 뭐지", "…어떻게 해?", "…뭐하는 거야" — PM-B R-03)
+const WHATIS_RE = /(?:뭐야|뭐지|뭐죠|뭐예요|뭐에요|뭐냐|뭐니|뭔데|뭘까|뭐임|뭐하는거(?:야|예요|에요|지|죠|냐|니)?|뭐하는건데|어떻게(?:해|하는거야|하는거지|하는데|써|쓰는거야|쓰는데|하면돼|하면되는데|해야돼|해야해|돼)(?:요)?)$/;
+function isWhatIsQuestion(text) {
+  const c = String(text || '').toLowerCase().replace(/[\s.,!?~…？]+/g, '');
+  return WHATIS_RE.test(c);
+}
+
 function parse(text, opts = {}) {
+  if (isWhatIsQuestion(text)) return null;
   const r = parseOnce(text, opts);
   if (r) return r;
   const fixed = sttFixup(text);

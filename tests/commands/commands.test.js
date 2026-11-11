@@ -1423,3 +1423,16 @@ test('R2-2: 옆 창이 없으면 맨 앞(최대화) 창이 아니라 가까운 �
   assert.match((await setup({ modules: { window: w2 } }).say('이 창에 기대줘')).message, /기댈 창이 근처에 없어\. 기댈 창 옆으로 데려다 줄래\?/);
   assert.equal(w2.calls.length, 0);
 });
+
+test('PM-B R-03: 기능이 뭔지·어떻게 쓰는지 묻는 말은 명령이 아니다', async () => {
+  const memory = { parseMemoryIntent: require('../../app/main/memory/intent.js').parseMemoryIntent, remember: async () => ({}), forget: async () => ({}) };
+  const s = setup({ modules: { memory } });
+  for (const t of ['기억 목록이 뭐야', '기억 목록이 뭐야?', '타이머가 뭐지', '집중 모드는 뭐하는 거야', '화면 같이 보기는 어떻게 해?', '음소거가 뭐예요?', '기억해줘는 어떻게 써?']) {
+    const r = await s.say(t);
+    assert.equal(r.handled, false, t);
+  }
+  assert.equal(s.bus.of('ui.openSettings').length, 0);
+  for (const [t, intent] of [['기억 목록 보여줘', 'memory.list'], ['뭐 기억하고 있어?', 'memory.list'], ['지금 몇 시야', 'time.now'], ['오늘 무슨 요일이야', 'time.date']]) {
+    assert.equal(s.api.parse(t).intent, intent, t);
+  }
+});

@@ -178,3 +178,13 @@ test('prepare: 모델이 앞에 붙인 설명 줄은 떼고 질문 본문만 복
   const s2 = setup({ chatImpl: () => ({ text: '파이썬에서 CSV 두 개를 합치는 방법을 알려 주세요.' }) });
   assert.strictEqual((await s2.h.prepare({ request: 'x' })).text, '파이썬에서 CSV 두 개를 합치는 방법을 알려 주세요.', '한 줄짜리 본문은 그대로');
 });
+
+test('scrubSecrets(R-04): 주제 단어는 그대로, 실제 값만 가린다', () => {
+  const keep = ['암호화폐 공부하고 싶어', '비밀번호를 잊어버렸어', '비밀번호는 어떻게 바꿔?', '키: 180cm', '커밋 3f786850e387550fdab836ed7e6dc881de23001b 되돌리기',
+    '토큰화가 뭐야', 'API 키 발급 방법', '서울시 강남구 역삼동 맛집', '파이썬으로 2 가지 방법'];
+  for (const s of keep) assert.strictEqual(scrubSecrets(s), s, s);
+  const mask = [['비밀번호: hunter2', 'hunter2'], ['password=hunter2', 'hunter2'], ['비밀번호는 qwer1234', 'qwer1234'], ['API 키: sk-abc', 'sk-abc'],
+    ['token=3f786850e387550fdab836ed7e6dc881de23001b', '3f786850'], ['서울특별시 강남구 테헤란로 123', '테헤란로 123'], ['010-1234-5678', '5678'], ['me@ex.com', 'me@ex.com'],
+    ['AbCd1234EfGh5678IjKl9012MnOp3456Qr', 'AbCd1234']];
+  for (const [s, raw] of mask) assert.ok(!scrubSecrets(s).includes(raw), `${s} → ${scrubSecrets(s)}`);
+});
