@@ -6,6 +6,7 @@ const { Sidecar, resolveVoiceDir } = require('./sidecar');
 const { VoiceClient } = require('./client');
 const { TranscriptGate } = require('./rules');
 const { nameVariants } = require('./names');
+const { createReactions } = require('./reactions');
 
 const PREVIEW_TEXT = '안녕! 오늘 하루는 어땠어? 나는 네 목소리가 궁금했어.';
 const PLAYER_START_MS = 4000;    // tts.audio 후 재생 시작 신호를 기다리는 시간
@@ -203,6 +204,7 @@ function createVoice(ctx, deps = {}) {
     }).catch(() => {});
     client.rpc('mic_state', { on: gate.micOn, epoch: gate.epoch }).catch(() => {});
     // 확인용: 환경 변수에 문장을 주면 시작 후 한 번 그 문장을 읽는다(평소에는 쓰지 않음).
+    if (reactions) setTimeout(() => reactions.prepare().catch(() => {}), 5000);
     const say = process.env.LIVE2DAI_SAY_ON_START;
     if (say && !saidOnStart) {
       saidOnStart = true;
@@ -387,6 +389,15 @@ function createVoice(ctx, deps = {}) {
     bus.emitEvent('tts.audio', out);
     return { ok: true, engine: r.engine, voiceId: r.voice_id, durationMs: r.duration_ms, fallbackFrom: r.fallback_from || null };
   }
+
+  // ---------- 클릭 반응 소리 ----------
+  const reactions = (paths && paths.settingsDir) ? createReactions({
+    bus, settings, log,
+    dir: path.join(paths.settingsDir(), '반응소리'),
+    synthesize: (text) => synthesize(text),
+    makeEvent: (text, r) => audioEvent(null, text, r, { preview: true, reaction: true }),
+    isBusy: () => gate.playing || watch.size > 0,
+  }) : null;
 
   // ---------- 설정 ----------
   bus.on('settings.changed', (ev) => {
