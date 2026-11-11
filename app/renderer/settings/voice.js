@@ -45,6 +45,7 @@ function renderValues() {
   $('rate').value = values['voice.rate'];
   $('rateVal').textContent = `${Number(values['voice.rate']).toFixed(2)}배`;
   $('shortcut').textContent = values['mic.shortcut'] || '없음';
+  if (document.activeElement !== $('fishKey')) $('fishKey').value = values['voice.fishApiKey'] || '';
   renderStatus();
 }
 
@@ -112,6 +113,11 @@ $('device').onchange = () => save('mic.deviceId', $('device').value);
 $('output').onchange = () => save('voice.outputEnabled', $('output').checked);
 $('engine').onchange = async () => { await save('voice.engine', $('engine').value); await save('voice.voiceId', ''); loadVoices(); };
 $('voice').onchange = () => save('voice.voiceId', $('voice').value);
+$('fishKey').onchange = async () => {
+  await save('voice.fishApiKey', $('fishKey').value.trim());
+  msg($('fishKey').value.trim() ? 'Fish Audio 키를 저장했습니다.' : 'Fish Audio 키를 지웠습니다.');
+  setTimeout(loadEngines, 500);
+};
 $('volume').oninput = () => { $('volVal').textContent = `${Math.round($('volume').value * 100)}%`; save('voice.volume', Number($('volume').value)); };
 $('rate').oninput = () => { $('rateVal').textContent = `${Number($('rate').value).toFixed(2)}배`; };
 $('rate').onchange = () => save('voice.rate', Number($('rate').value));

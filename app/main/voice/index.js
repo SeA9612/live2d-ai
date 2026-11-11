@@ -41,6 +41,7 @@ function createVoice(ctx, deps = {}) {
   };
   let stopGen = 0;                       // tts.stop마다 증가 → 진행 중 합성 결과 폐기
   let synthChain = Promise.resolve();
+  let saidOnStart = false;
   let audioSeq = 0;
   const watch = new Map();               // audioId → { turnId, timer }
   let shortcutKey = null;
@@ -198,8 +199,17 @@ function createVoice(ctx, deps = {}) {
     client.rpc('config', {
       names: [settings.get('character.name')], partials: true,
       near_field: { history: calibHistory(), sensitivity: sensitivity() },
+      tts: { fish_api_key: settings.get('voice.fishApiKey') || '' },
     }).catch(() => {});
     client.rpc('mic_state', { on: gate.micOn, epoch: gate.epoch }).catch(() => {});
+    // 확인용: 환경 변수에 문장을 주면 시작 후 한 번 그 문장을 읽는다(평소에는 쓰지 않음).
+    const say = process.env.LIVE2DAI_SAY_ON_START;
+    if (say && !saidOnStart) {
+      saidOnStart = true;
+      setTimeout(() => preview({ text: say })
+        .then((r) => log('시작 문장 읽기:', r.engine, `${r.durationMs}ms`, r.fallbackFrom ? `(대체: ${r.fallbackFrom})` : ''))
+        .catch((e) => log('시작 문장 읽기 실패', e.message)), 3000);
+    }
   });
   client.on('close', () => { clearSpeech(); pushStatus({ stt: 'loading', tts: 'loading' }); });
   client.on('message', (m) => {
@@ -383,6 +393,7 @@ function createVoice(ctx, deps = {}) {
     if (ev.key === 'mic.enabled') applyMic(ev.value);
     else if (ev.key === 'mic.shortcut') registerShortcut();
     else if (ev.key === 'character.name' && client.ready) client.rpc('config', { names: [ev.value] }).catch(() => {});
+    else if (ev.key === 'voice.fishApiKey' && client.ready) client.rpc('config', { tts: { fish_api_key: ev.value || '' } }).catch(() => {});
     else if (ev.key === 'voice.outputEnabled' && ev.value === false) stopSpeaking('output-off');
     else if (ev.key === KEY_SENS || (ev.key === KEY_CALIB && !calibMem)) sendNearConfig();
   });

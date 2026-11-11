@@ -190,6 +190,8 @@ class Server:
                     "words": r.words, "engine": r.engine, "voice_id": r.voice_id, "synth_ms": r.synth_ms,
                     "fallback_from": r.fallback_from, "errors": r.errors}
         if method == "config":
+            if "tts" in p:
+                tts.configure(p["tts"] or {})
             if "names" in p:
                 self.pipe.set_names(p["names"])
             if "partials" in p:

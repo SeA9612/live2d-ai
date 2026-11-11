@@ -42,6 +42,15 @@ def load_builtin():
     from .sapi5 import Sapi5
     register(WinRTOneCore())
     register(Sapi5())
+    from .fish_audio import FishAudio
+    register(FishAudio())
+
+
+def configure(opts: dict):
+    """엔진별 설정(예: Fish Audio API 키). 키는 메모리에만 둔다."""
+    fish = _ENGINES.get("fish_audio")
+    if fish is not None and "fish_api_key" in opts:
+        fish.configure(opts.get("fish_api_key"))
 
 
 async def synthesize(text, engine_id=None, voice_id=None, rate=1.0, volume=1.0, fallback=True):

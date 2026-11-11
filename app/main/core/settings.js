@@ -14,6 +14,7 @@ const DEFAULTS = {
   'voice.outputEnabled': true,
   'voice.engine': 'winrt_onecore',
   'voice.voiceId': '',
+  'voice.fishApiKey': '',             // Fish Audio 무료 음성 키. 설정/ 폴더에만 저장(GitHub 제외)
   'voice.volume': 0.8,
   'voice.rate': 1.0,
   'voice.nearFieldSensitivity': 0.5, // 높을수록 작은 목소리도 사용자 발화로 본다
@@ -54,6 +55,7 @@ const VALIDATORS = {
   'window.scale': (v) => typeof v === 'number' && v >= 0.3 && v <= 3,
   'voice.nearFieldSensitivity': (v) => typeof v === 'number' && v >= 0 && v <= 1,
   'voice.nearFieldCalib': (v) => Array.isArray(v) && v.length <= 30 && v.every((x) => Number.isFinite(x) && x >= -90 && x <= 0),
+  'voice.fishApiKey': (v) => typeof v === 'string' && v.length <= 200,
   'voice.sidecarDir': (v) => v === null || typeof v === 'string',
   'llm.chatProvider': (v) => v === 'claude' || v === 'codex',
   'llm.screenProvider': (v) => v === 'claude' || v === 'codex',
