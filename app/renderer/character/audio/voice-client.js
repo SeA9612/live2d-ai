@@ -216,11 +216,14 @@
     const frameMs = 1000 / (ev.envelopeFps || 60);
     const env = ev.envelope || [];
     clearInterval(st.lipTimer);
+    let lipTick = 0;
     st.lipTimer = setInterval(() => {
       const pos = (ctx.currentTime - startAt) * 1000;
       const i = Math.floor(pos / frameMs);
       const value = pos < 0 || i >= env.length ? 0 : env[i];
       window.dispatchEvent(new CustomEvent('lipsync', { detail: { value } }));
+      // 3D 캐릭터(MateEngine)용: 메인에 초당 약 30번 알린다(미리 듣기 제외)
+      if (!ev.preview && (lipTick++ & 1) === 0) api.emit('tts.lip', { v: Math.round(value * 1000) / 1000 });
     }, 16);
     clearInterval(st.progTimer);
     st.progTimer = setInterval(() => sendPlayback('progress', cur), 200);
@@ -243,6 +246,7 @@
       st.cur = null;
       clearInterval(st.lipTimer); clearInterval(st.progTimer);
       window.dispatchEvent(new CustomEvent('lipsync', { detail: { value: 0 } }));
+      if (!cur.ev.preview) api.emit('tts.lip', { v: 0 });
     }
     sendPlayback('end', cur, reason);
     const { ev } = cur;

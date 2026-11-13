@@ -8,6 +8,8 @@ const FROM_RENDERER = new Set([
   'user.text',
   'char.clicked', 'char.dragged', 'char.hover',
   'tts.playing', 'tts.stopped', 'tts.error',
+  'tts.lip', // 입 모양 값 {v: 0~1}, 재생 중 초당 약 30번. 3D 캐릭터 연결이 받는다
+
   'mic.audioLevel',
   'parts.capabilities',
   'renderer.ready', 'renderer.error',
