@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('events');
-const { attachSpeech, readMs, NOTICE_MS } = require('../../app/main/avatar3d/speech');
+const { attachSpeech, readMs, NOTICE_MS, REACTION_MS } = require('../../app/main/avatar3d/speech');
 
 function makeBus() {
   const bus = new EventEmitter();
@@ -70,6 +70,13 @@ test('알림은 notice로 보낸다', () => {
   const { bus, sent } = setup();
   bus.emitEvent('app.notice', { message: '타이머가 끝났어요.' });
   assert.deepStrictEqual(sent[0], { t: 'notice', text: '타이머가 끝났어요.', holdMs: NOTICE_MS });
+});
+
+test('부위 반응 대사는 짧은 말풍선으로도 보여 주고, 일반 음성은 보내지 않는다', () => {
+  const { bus, sent } = setup();
+  bus.emitEvent('tts.audio', { text: '헤헤.', reaction: true, preview: true });
+  bus.emitEvent('tts.audio', { text: '보통 답변 음성', turnId: 1 });
+  assert.deepStrictEqual(sent, [{ t: 'notice', text: '헤헤.', holdMs: REACTION_MS }]);
 });
 
 test('음성 출력이 꺼져 있으면 말풍선을 더 오래 보여 준다', () => {

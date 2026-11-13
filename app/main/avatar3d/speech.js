@@ -10,6 +10,7 @@
 //   notice   { text, holdMs }          짧은 알림(답변을 말하는 중이면 몸이 무시)
 
 const NOTICE_MS = 3500;
+const REACTION_MS = 2500;
 
 function readMs(text, voiceOut) {
   const n = (text || '').length;
@@ -50,7 +51,14 @@ function attachSpeech({ bus, settings, bridge }) {
     bridge.send('notice', { text: String(ev.message).slice(0, 500), holdMs: NOTICE_MS });
   }
 
+  // 부위 반응 대사("헤헤." 등)는 목소리만 나오므로, 3D에서는 짧은 말풍선으로도 보여 준다
+  function onReactionAudio(ev) {
+    if (!active() || !ev || !ev.reaction || !ev.text) return;
+    bridge.send('notice', { text: String(ev.text).slice(0, 200), holdMs: REACTION_MS });
+  }
+
   bus.on('reply.text', onReplyText);
+  bus.on('tts.audio', onReactionAudio);
   bus.on('reply.end', onReplyEnd);
   bus.on('app.notice', onNotice);
   bus.on('tts.playing', () => { if (active()) bridge.send('speaking', { on: true }); });
@@ -59,4 +67,4 @@ function attachSpeech({ bus, settings, bridge }) {
   return { readMs };
 }
 
-module.exports = { attachSpeech, readMs, NOTICE_MS };
+module.exports = { attachSpeech, readMs, NOTICE_MS, REACTION_MS };
