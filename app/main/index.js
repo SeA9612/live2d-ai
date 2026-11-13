@@ -28,6 +28,7 @@ const MODULES = [
   './commands',
   './conversation',
   './proactive',
+  './avatar3d', // 3D 캐릭터(MateEngine) 연결. character.display가 mateengine일 때만 동작
   './tray',
 ];
 

@@ -44,6 +44,8 @@ const DEFAULTS = {
   'parts.appearance': 'hiyori_pro',
   'parts.motionSet': 'hiyori_pro_basic',
   'character.name': '히요리',
+  // 캐릭터 표시 방식: live2d(기존 캐릭터 창) / mateengine(3D, docs/설계/01-3D-캐릭터-연결.md)
+  'character.display': 'live2d',
 };
 
 const VALIDATORS = {
@@ -62,6 +64,7 @@ const VALIDATORS = {
   'llm.allowedProviders': (v) => Array.isArray(v) && v.length > 0 && v.every((p) => p === 'claude' || p === 'codex'),
   'llm.handoffTarget': (v) => v === 'chatgpt' || v === 'claude',
   'llm.codexEffort': (v) => ['minimal', 'low', 'medium'].includes(v), // 높은 단계는 사용량이 커서 제외
+  'character.display': (v) => v === 'live2d' || v === 'mateengine',
 };
 
 let values = null;
