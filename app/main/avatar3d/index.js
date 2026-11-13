@@ -233,6 +233,7 @@ function init(ctx) {
   const bridge = createAvatarBridge({ bus });
   require('./speech').attachSpeech({ bus, settings, bridge });
   require('./mouth').attachMouth({ bus, bridge });
+  require('./face').attachFace({ bus, bridge });
 
   async function apply() {
     const want = settings.get('character.display') === 'mateengine';
