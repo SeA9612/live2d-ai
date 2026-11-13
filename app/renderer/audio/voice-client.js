@@ -1,7 +1,8 @@
 'use strict';
-// 캐릭터 창 음성 담당(카테고리 8·9): 마이크 수집 → 음성 보조 프로세스, TTS 재생, 입 모양 신호.
-// - TTS는 반드시 이 창에서 재생한다(Chromium 에코 제거가 이 재생음을 마이크에서 빼 준다).
-// - Live2D 모델이 없어도 동작한다. 입 모양은 window 'lipsync' 이벤트로만 알린다.
+// 소리 담당 창(카테고리 8·9): 마이크 수집 → 음성 보조 프로세스, TTS 재생, 입 모양 신호.
+// - 화면에 보이지 않는 창(app/main/audiohost)에서 돈다. 캐릭터는 3D(MateEngine)가 따로 그린다.
+// - TTS는 반드시 마이크와 같은 이 창에서 재생한다(Chromium 에코 제거가 이 재생음을 마이크에서 빼 준다).
+// - 입 모양은 메인으로 보내는 tts.lip {v}(3D 캐릭터용)와 window 'lipsync' 이벤트(시험 화면용)로 알린다.
 // 내보내는 이벤트(window): 'lipsync' {value 0~1, ~60fps}, 'tts-state' {playing}, 'mic-level' {level}
 // 필요 CSP: connect-src ws://127.0.0.1:*  (worklet은 'self')
 (function () {

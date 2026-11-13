@@ -38,7 +38,25 @@ function init(ctx) {
     let winOrder = null;
     const w = ctx.modules.window;
     try { if (w && w.getDisplays) winOrder = w.getDisplays(); } catch { winOrder = null; }
+    // 창 모듈이 없어도(3D 전환 뒤) 모니터 번호가 바뀌지 않게 같은 방식으로 Windows 번호 순서를 만든다
+    if (!winOrder) winOrder = windowsOrder(raw);
     return orderDisplays(raw, winOrder);
+  }
+
+  // Windows 디스플레이 번호(\\.\DISPLAYn) 순서. 예전 캐릭터 창 모듈(window/index.js getDisplays)과 같은 규칙.
+  function windowsOrder(raw) {
+    try {
+      const mons = require('../window/win32').monitors();
+      const { sortDisplays } = require('../window/geometry');
+      return sortDisplays(raw.map((d) => {
+        let phys = d.bounds;
+        try { if (eScreen.dipToScreenRect) phys = eScreen.dipToScreenRect(null, d.bounds); } catch { /* DIP 그대로 */ }
+        const m = mons.find((x) => x.monitor.x === phys.x && x.monitor.y === phys.y);
+        return { ...d, number: m ? m.number : null };
+      }));
+    } catch {
+      return null;
+    }
   }
 
   // desktopCapturer 소스 ↔ Electron display 매칭. display_id가 비어 있으면 순서로 대응(드묾).

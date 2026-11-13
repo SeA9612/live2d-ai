@@ -47,8 +47,8 @@ async function main() {
     width: 520, height: 520, show: false, focusable: false,
     webPreferences: { preload: path.join(ROOT, 'app', 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  win.__role = 'character';
-  await win.loadFile(path.join(ROOT, 'app', 'renderer', 'character', 'audio', 'test.html'));
+  win.__role = 'audio';
+  await win.loadFile(path.join(ROOT, 'app', 'renderer', 'audio', 'test.html'));
   const js = (code) => win.webContents.executeJavaScript(code);
   const state = () => js('window.voiceClient.state()');
 

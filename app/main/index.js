@@ -15,20 +15,21 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-// 순서가 의미 있다: 창 → 알림(ui) → 파츠 → 기억/페르소나 → LLM → 음성 → 화면 → 명령 → 대화 조율 → 자발 발화
+// 순서가 의미 있다: 알림(ui) → 파츠 → 기억/페르소나 → LLM → 음성 → 소리 담당 창 → 화면 → 명령 → 대화 조율 → 자발 발화 → 3D 캐릭터 연결
+// Live2D 캐릭터 창('./window')은 더 만들지 않는다. 캐릭터는 MateEngine(3D)이 그리고, 소리는 './audiohost'가 맡는다.
 const MODULES = [
-  './window',
   './ui', // 알림 표시: 다른 모듈의 시작 시 알림을 놓치지 않도록 일찍 초기화
   './parts',
   './memory',
   './persona',
   './llm',
   './voice',
+  './audiohost', // 보이지 않는 소리 담당 창(마이크·TTS 재생·입 모양 값). 음성 모듈 뒤에 만든다
   './screen',
   './commands',
   './conversation',
   './proactive',
-  './avatar3d', // 3D 캐릭터(MateEngine) 연결. character.display가 mateengine일 때만 동작
+  './avatar3d', // 3D 캐릭터(MateEngine) 연결
   './tray',
 ];
 

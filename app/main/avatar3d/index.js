@@ -236,7 +236,7 @@ function createAvatarBridge({
   return { start, stop, status, send, on };
 }
 
-// 앱 연결: character.display가 'mateengine'일 때만 서버를 연다.
+// 앱 연결: 캐릭터는 항상 3D(MateEngine)이므로 시작할 때 서버를 연다.
 function init(ctx) {
   const { bus, settings } = ctx;
   const bridge = createAvatarBridge({ bus });
@@ -246,20 +246,11 @@ function init(ctx) {
   require('./interact').attachInteract({ bus, bridge });
   require('./state').attachState({ bus, bridge });
 
-  async function apply() {
-    const want = settings.get('character.display') === 'mateengine';
-    try {
-      if (want) await bridge.start();
-      else await bridge.stop();
-    } catch (err) {
-      console.error('[avatar3d]', err);
-      bus.emitEvent('app.error', { area: 'avatar3d', message: err.message });
-    }
-  }
-
-  bus.on('settings.changed', (ev) => { if (ev.key === 'character.display') apply(); });
   bus.on('app.quitting', () => { bridge.stop(); });
-  apply();
+  bridge.start().catch((err) => {
+    console.error('[avatar3d]', err);
+    bus.emitEvent('app.error', { area: 'avatar3d', message: err.message });
+  });
   return bridge;
 }
 

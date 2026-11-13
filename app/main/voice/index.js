@@ -328,7 +328,7 @@ function createVoice(ctx, deps = {}) {
     const timer = setTimeout(() => {
       watch.delete(out.audioId);
       log('재생 시작 신호 없음 → 건너뜀', out.audioId);
-      noticeOnChange('player', 'none', 'warn', '캐릭터 창에서 음성을 재생하지 못했어요. 채팅으로 계속할게요.');
+      noticeOnChange('player', 'none', 'warn', '음성을 재생하지 못했어요. 채팅으로 계속할게요.');
       gate.setPlaying(false);
       flushHeld();
       bus.emitEvent('tts.stopped', { turnId: out.turnId, audioId: out.audioId, reason: 'no-player' });
