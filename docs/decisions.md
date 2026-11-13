@@ -84,3 +84,13 @@
 ## 현재 논의가 멈춘 지점
 
 2번 움직임 항목에서 “얼굴·시선·상체 중심”을 우선할지, “손짓·팔·전신 움직임”도 처음부터 목표로 할지 질문한 상태입니다. 사용자는 답변 전에 기록 작업을 요청했습니다. 어느 쪽도 선택된 것으로 처리하지 않습니다.
+
+## 새 Unity 프로그램 방향과 준비물 (2026-11-14)
+
+1. **프로그램 하나로 통일**: Electron 두뇌 + MateEngine 두 프로그램 구조 대신, Unity 위에서 도는 하나의 3D AI 캐릭터 프로그램을 새로 만든다. 지금 앱(대화·기억·음성 등)이 바탕이고 MateEngine의 움직임은 참고·에셋으로만 쓴다. 지금 프로그램은 새 프로그램이 기능 목록을 다 채울 때까지 계속 쓴다.
+2. **MateEngine 코드는 복사하지 않는다**(MateEngine Pro License 2조: 소스를 포함하면 전체 공개 의무). 동작 방식을 읽고 우리 구조로 새로 쓴다. MateEngine 에셋(동작·소리)은 개인 PC에서만 쓰고 git에 넣지 않는다. 자유 라이선스 에셋(CC0, 商用可·改変可 등)으로 점차 바꾼다.
+3. **기능을 잃지 않는 방법**: 지금 앱과 MateEngine의 전체 기능 목록을 만들고 사용자가 항목마다 꼭/빼도 됨/나중에를 직접 체크한다. 완성 판정도 이 목록으로 한다.
+4. **새 프로젝트에 처음부터 넣을 것**: UniVRM 0.128.3, UniWindowController 0.9.6, Steamworks.NET, Discord RPC, uWindowCapture, 마인크래프트 연동(직접 작성). 모두 무료(MIT 등).
+5. **필요해지면**: Animation Rigging, 무료 동작 에셋, whisper.cpp, uLipSync. **쓰지 않음**: CoplayDev MCP, Blender MCP, Piper.
+6. **아바타**: 직접 구한 VRChat 아바타(Nina 등)를 VRM으로 변환해 쓴다(Unity 2022.3 필요). MateEngine 기본 아바타 Zome(Yorshka Shop)은 쓰지 않는다.
+7. **AI 작업 도구**: Unity 공식 플러그인·unity-perf(계정 플러그인), project-auditor-fixes·unity-pipeline·Nice Wolf 스킬 5개(PC 전체용 `~/.claude/skills`). Unity CLI가 복사한 중복 스킬 33개는 지웠다 — `unity skill sync`는 실행하지 않는다.
