@@ -35,11 +35,11 @@ const until = async (fn, ms = 2000) => {
   return false;
 };
 
-async function connectedBody() {
+async function connectedBody({ delayMs = 0 } = {}) {
   const bus = makeBus();
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'avatar3d-')), 'bridge.json');
   const bridge = createAvatarBridge({ bus, discoveryFile: file, port: await freePort(), log: quiet });
-  attachInteract({ bus, bridge });
+  attachInteract({ bus, bridge, delayMs });
   await bridge.start();
   const { token, port } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
@@ -77,6 +77,18 @@ test('끌기는 Live2D 창을 움직이는 char.dragged가 아니라 avatar3d.dr
   assert.ok(await until(() => bus.of('avatar3d.dragged').length === 2));
   assert.deepStrictEqual(bus.of('avatar3d.dragged').map((e) => e.phase), ['start', 'end']);
   assert.strictEqual(bus.of('char.dragged').length, 0);
+  await close();
+});
+
+test('한국어 대사는 MateEngine 반응 소리 뒤에 나오도록 잠깐 기다리고, 연속 쓰다듬기에는 한 번만', async () => {
+  const { bus, send, close } = await connectedBody({ delayMs: 150 });
+  send({ t: 'interact', kind: 'pat', region: 'head' });
+  send({ t: 'interact', kind: 'pat', region: 'head' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(bus.of('char.clicked').length, 0, '바로 내지 않는다');
+  assert.ok(await until(() => bus.of('char.clicked').length === 1));
+  await new Promise((r) => setTimeout(r, 250));
+  assert.strictEqual(bus.of('char.clicked').length, 1, '기다리는 동안 온 쓰다듬기는 합친다');
   await close();
 });
 
