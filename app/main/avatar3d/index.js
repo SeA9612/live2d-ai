@@ -59,6 +59,13 @@ function createAvatarBridge({
   let client = null; // 인증을 마친 MateEngine 접속(몸은 하나)
   let info = { avatar: null, expressions: [], motions: [], app: null };
   let pingTimer = null;
+  const handlers = new Map(); // 몸 → 두뇌 메시지 종류별 처리기(단계별 모듈이 등록)
+
+  // 단계별 모듈이 몸에서 오는 메시지를 받는다. 예: on('interact', (msg) => ...)
+  function on(t, fn) {
+    if (!handlers.has(t)) handlers.set(t, []);
+    handlers.get(t).push(fn);
+  }
 
   function status() {
     return {
@@ -200,7 +207,9 @@ function createAvatarBridge({
         break;
       }
       default:
-        // 다음 단계 메시지(interact, anim 등)는 아직 처리하지 않는다.
+        for (const fn of handlers.get(msg.t) || []) {
+          try { fn(msg); } catch (err) { log.error(`[avatar3d] ${msg.t} 처리 오류`, err); }
+        }
         break;
     }
   }
@@ -224,7 +233,7 @@ function createAvatarBridge({
     emitStatus();
   }
 
-  return { start, stop, status, send };
+  return { start, stop, status, send, on };
 }
 
 // 앱 연결: character.display가 'mateengine'일 때만 서버를 연다.
@@ -234,6 +243,7 @@ function init(ctx) {
   require('./speech').attachSpeech({ bus, settings, bridge });
   require('./mouth').attachMouth({ bus, bridge });
   require('./face').attachFace({ bus, bridge });
+  require('./interact').attachInteract({ bus, bridge });
 
   async function apply() {
     const want = settings.get('character.display') === 'mateengine';
