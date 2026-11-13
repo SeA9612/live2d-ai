@@ -231,6 +231,7 @@ function createAvatarBridge({
 function init(ctx) {
   const { bus, settings } = ctx;
   const bridge = createAvatarBridge({ bus });
+  require('./speech').attachSpeech({ bus, settings, bridge });
 
   async function apply() {
     const want = settings.get('character.display') === 'mateengine';
