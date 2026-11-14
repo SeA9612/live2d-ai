@@ -39,7 +39,10 @@ function init(ctx) {
     if (process.env.LIVE2D_AI_MODEL_SRC) return process.env.LIVE2D_AI_MODEL_SRC;
     const c = readConfig();
     if (c.sourceDir) return c.sourceDir;
-    return path.resolve(paths.baseDir(), '..', '자료', '모델', 'hiyori_ko', 'hiyori_pro', 'runtime');
+    // 개발 PC의 자료 폴더 → 설치 스크립트(tools/setup/get-hiyori.ps1)가 받아 둔 models-cache
+    const outside = path.resolve(paths.baseDir(), '..', '자료', '모델', 'hiyori_ko', 'hiyori_pro', 'runtime');
+    const cached = path.resolve(paths.baseDir(), 'models-cache', 'hiyori_ko', 'hiyori_pro', 'runtime');
+    return fs.existsSync(outside) || !fs.existsSync(cached) ? outside : cached;
   }
 
   const dirOf = (kind, id) => path.join(partsDir, kind, id);
